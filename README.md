@@ -6,6 +6,9 @@
   <img src="https://img.shields.io/badge/OpenCV-Computer Vision-5C3EE8?style=flat-square&logo=opencv&logoColor=white" alt="OpenCV">
   <img src="https://img.shields.io/badge/MediaPipe-Face Detection-00BCD4?style=flat-square&logoColor=white" alt="MediaPipe">
   <img src="https://img.shields.io/badge/YOLOv8-Object Detection-FF6F00?style=flat-square&logoColor=white" alt="YOLO">
+  <img src="https://img.shields.io/badge/scikit--learn-Temporal Fusion-F7931E?style=flat-square&logo=scikitlearn&logoColor=white" alt="scikit-learn">
+  <img src="https://img.shields.io/badge/SHAP-Explainable AI-8A2BE2?style=flat-square&logoColor=white" alt="SHAP">
+  <img src="https://img.shields.io/badge/Pytest-18 Passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white" alt="Pytest">
   <img src="https://img.shields.io/badge/Supabase-Database-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase">
   <img src="https://img.shields.io/badge/Chart.js-Analytics-FF6384?style=flat-square&logo=chartdotjs&logoColor=white" alt="Chartjs">
   <img src="https://img.shields.io/badge/HTML-Frontend-E34F26?style=flat-square&logo=html5&logoColor=white" alt="HTML">
@@ -87,10 +90,10 @@ ProctorAI has been field-tested and benchmarked using real classroom examination
 **Data Flow:**
 
 1. Student opens `ProctorAI.exe` → logs in via Tkinter window
-2. Webcam feed analyzed frame-by-frame using MediaPipe and YOLOv8
-3. Every 5 seconds, monitoring log sent to FastAPI backend via background thread
-4. Backend validates and stores log in Supabase (PostgreSQL)
-5. If `suspicious_score >= 50`, alert also saved to `alerts` table
+2. `ThreadedCamera` captures frames (`640px` width cap) while `AsyncPhoneDetector` runs `YOLOv8n @ 320px` in a daemon thread
+3. `ProctorPipeline` computes EAR/MAR/iris gaze and canonical 3D `solvePnP` head pose, runs `SessionCalibrator` baseline adaptation, and scores 10 s / 2 s Δt-weighted windows via `TemporalBehaviorScorer` (with top-3 SHAP risk drivers)
+4. Every 5 seconds, `send_log` posts the 11 core monitoring fields plus optional enriched telemetry (`calibration_ready`, `risk_drivers`, `fps`, `head_yaw`, `head_pitch`, `perclos`) to FastAPI
+5. Backend persists the 11 core columns in Supabase `monitoring_logs` and writes alerts with risk-driver descriptions to `alerts` when `suspicious_score >= 50`
 6. Teacher Dashboard fetches logs every 10 seconds and displays charts and alerts
 
 ---
@@ -304,17 +307,26 @@ Mouth aspect ratio for talking detection.
 
 ### Desktop Client
 
-| Tool               | Purpose                                   |
-| ------------------ | ----------------------------------------- |
-| Python 3.10        | Core language                             |
-| OpenCV             | Camera capture and frame processing       |
-| MediaPipe 0.10.9   | Face mesh, 478-point landmark detection   |
-| Ultralytics YOLOv8 | Real-time phone object detection          |
-| NumPy              | Matrix math for EAR, MAR, head pose       |
-| Tkinter            | Login window GUI                          |
-| Requests           | HTTP calls to backend API                 |
-| Threading          | Parallel YOLO inference and log uploading |
-| PyInstaller        | Packaging into single `.exe`              |
+| Tool                  | Purpose                                                     |
+| --------------------- | ----------------------------------------------------------- |
+| Python 3.10+          | Core language (`3.10` in Windows CI builds; `3.11` in dev)  |
+| OpenCV                | Camera capture, frame resizing, and 3D `solvePnP` geometry  |
+| MediaPipe             | Face Detection & 478-point FaceMesh (`0.10.9` CI / `0.10.14` bench) |
+| Ultralytics YOLOv8n   | Asynchronous phone detection (`imgsz=320`, `conf=0.4`)      |
+| NumPy & scikit-learn  | Metric geometry & calibrated logistic temporal fusion       |
+| SHAP                  | Top-3 per-window risk driver attributions (`LinearExplainer`) |
+| Tkinter               | Login window GUI                                            |
+| Requests & Threading  | Threaded camera/YOLO workers & non-blocking telemetry POSTs |
+| PyInstaller           | Packaging into Windows `.exe` via `ProctorAI.spec` / CI     |
+
+### Evaluation & Testing
+
+| Tool                              | Purpose                                                |
+| --------------------------------- | ------------------------------------------------------ |
+| SciPy, Pandas, PyArrow            | Statistical tests (`Wilcoxon`, `McNemar`) & `.parquet` I/O |
+| LightGBM, XGBoost, PyTorch        | Comparative gradient-boosted & `1D-CNN+BiGRU` baselines |
+| Matplotlib & Seaborn              | Deterministic publication figure regeneration          |
+| Pytest & FastAPI TestClient       | 18 unit & integration tests across CV & API layers     |
 
 ### Backend
 
@@ -380,7 +392,7 @@ Every 5 seconds, a background `threading.Thread` POSTs current scores and all fl
 
 ### Step 5 — Backend Storage
 
-FastAPI validates the request with Pydantic and inserts into `monitoring_logs` in Supabase. If `suspicious_score >= 50`, also inserts into `alerts` with a human-readable description of the reasons.
+FastAPI validates the `MonitoringLog` payload with Pydantic, extracts the 11 core database fields into Supabase `monitoring_logs`, and (when `suspicious_score >= 50`) inserts an alert into `alerts` with a summary description enriched by up to 3 `risk_drivers` when provided.
 
 ### Step 6 — Teacher Dashboard
 
@@ -424,12 +436,13 @@ MOUTH_IDS = (61, 81, 13, 311, 308, 402, 14, 178)
 Short sliding window (2.0 s) & 10.0 s window Δt-weighted statistics: mar_var_short, mar_peak_ratio
 ```
 
-### Phone Detection — YOLOv8n
+### Phone Detection — YOLOv8n (`AsyncPhoneDetector`)
 
 ```
-Model: yolov8n.pt (nano — optimized for CPU latency)
-Class filter: "cell phone" only with bounding-box area gating
-Threading: asynchronous background worker to avoid blocking landmark inference
+Model: yolov8n.pt (nano — ~6.25 MB, optimized for CPU latency)
+Inference config: imgsz=320, conf=0.4, class filter="cell phone" only
+Size filter: bounding_box_area >= frame_area * 0.02
+Threading: daemon worker synchronized via threading.Lock() in main.py
 ```
 
 ---
@@ -468,6 +481,8 @@ Retained in `AttentionScorer` and `SuspiciousScorer` for controlled ablation com
 
 ### POST /log — Request Body Example
 
+Supports the 11 core telemetry fields stored in `monitoring_logs` plus optional enriched telemetry (`calibration_ready`, `risk_drivers`, `fps`, `head_yaw`, `head_pitch`, `perclos`) defined in `backend/models.py`:
+
 ```json
 {
   "student_id": "student@email.com",
@@ -480,7 +495,13 @@ Retained in `AttentionScorer` and `SuspiciousScorer` for controlled ablation com
   "looking_forward": true,
   "face_count": 1,
   "multiple_faces": false,
-  "face_present": true
+  "face_present": true,
+  "calibration_ready": true,
+  "risk_drivers": ["off_axis_ratio"],
+  "fps": 30.0,
+  "head_yaw": 4.2,
+  "head_pitch": -1.8,
+  "perclos": 0.035
 }
 ```
 
@@ -600,6 +621,16 @@ python experiments/exp5_robustness_and_profiling.py
 python experiments/regenerate_figures.py
 ```
 
+### Quantitative Benchmark Summary
+
+| Benchmark / Module | Dataset / Scope | Key Verified Metric |
+| :--- | :--- | :--- |
+| **Canonical 3D `solvePnP` (`exp1`)** | BIWI Kinect (`20` subjects, `12,160` valid / `9,282` envelope frames) | `8.65° ± 2.55°` mean MAE (`6.12°` pitch w/ session offset) vs legacy `29.15° ± 7.88°` (`p = 3.81e-6`); false-forward at `>= 30°` reduced from `34.19%` to `0.15%` |
+| **Eye-Closure / Drowsiness (`exp2`)** | `23,116` images (`15,917` faces; `n = 128` stem-clean test) | `0.905–0.907` AUROC (LightGBM / RF) vs `0.783` fixed `EAR < 0.20` rule |
+| **Phone Detection (`exp3`)** | MS COCO `val2017` (`4,952` images; `59` foreground `>= 2%` phones) | `90.9%` precision, `0.06%` neg FPR at `320px` + `>= 2%` area filter in `17.0 ms` CPU (`1.75×` speedup vs `640px`) |
+| **Temporal Fusion (`exp4`)** | DAiSEE (`7,918` clips / `101` subjects; `1,638` official test) | Prior-calibrated LogReg: `0.783` test AUROC, `0.269` AUPRC, `0.044` Brier (`p = 3.43e-49` McNemar vs heuristic `S0`); `15/10` vs `30` FPS invariance `r >= 0.998` |
+| **CPU & Backend Profiling (`exp5`)** | Desktop CV loop + FastAPI pagination stress test | Main loop `18.29 ms` (`~54.7 FPS`), async `YOLOv8n @ 320px` `15.87 ms`, Linear SHAP `0.53 ms`; 3,500-row paginated read `86.3 ms` |
+
 ---
 
 ## Building the EXE
@@ -620,22 +651,22 @@ The workflow (`.github/workflows/build.yml`) runs on `windows-latest` in the clo
 1. Checks out the repository code
 2. Sets up Python 3.10
 3. Installs all dependencies including PyInstaller
-4. Downloads `yolov8n.pt` automatically using Ultralytics
-5. Runs PyInstaller with all required flags (`--collect-data mediapipe`, `--hidden-import`, etc.)
+4. Downloads `yolov8n.pt` if not cached via Ultralytics
+5. Runs PyInstaller with `--collect-data mediapipe` plus hidden imports for `computer_vision.core.*` and `computer_vision.behavior_analysis.*` (`attention_score`, `suspicious_score`, `temporal_fusion`)
 6. Uploads `ProctorAI.exe` as both a build artifact and to GitHub Releases
 
 This method ensures a clean, reproducible build every time without needing a local Windows machine or worrying about dependency conflicts.
 
 ### Method 2 — Manual PyInstaller (Local Build)
 
-If you want to build locally on a Windows machine:
+If you want to build locally on a Windows machine using [ProctorAI.spec](ProctorAI.spec):
 
 ```bash
 pip install pyinstaller
 pyinstaller ProctorAI.spec
 ```
 
-Output will be in `dist/ProctorAI.exe`.
+Output will be in `dist/ProctorAI/` (or use the `--onefile` CLI command from `.github/workflows/build.yml` for a standalone `dist/ProctorAI.exe`).
 
 > **Note:** Local builds may vary depending on your installed packages and Python version. The GitHub Actions build is always preferred for releases as it uses a clean, consistent environment.
 
@@ -711,11 +742,11 @@ Also added `--add-data "yolov8n.pt;."` to include the file in the bundle.
 
 ---
 
-### 4. yolov8n.pt Missing in GitHub Actions CI
+### 4. yolov8n.pt Safeguard in GitHub Actions CI
 
-**Problem:** Build failed with `ERROR: Unable to find yolov8n.pt`. The model file was not committed to the repository (gitignored due to file size).
+**Problem:** Earlier CI builds failed with `ERROR: Unable to find yolov8n.pt` when weight downloads were not guaranteed in clean runners.
 
-**Solution:** Added an automatic download step in the workflow before the build:
+**Solution:** Kept an automatic download safeguard in `.github/workflows/build.yml` before packaging alongside committing `yolov8n.pt` (~6.25 MB) for local desktop/spec builds:
 
 ```yaml
 - name: Download YOLOv8 model
@@ -723,7 +754,7 @@ Also added `--add-data "yolov8n.pt;."` to include the file in the bundle.
     python -c "from ultralytics import YOLO; YOLO('yolov8n.pt')"
 ```
 
-Ultralytics downloads `yolov8n.pt` to the current directory on first use.
+Ultralytics ensures `yolov8n.pt` is present in the working directory prior to PyInstaller bundling.
 
 ---
 
@@ -757,25 +788,9 @@ The `-f` flag was needed because `.github/` is treated as a hidden folder by Git
 
 ### 7. YOLO Inference Blocking the Camera Loop
 
-**Problem:** Running YOLO inference synchronously dropped the frame rate from ~30fps to ~3fps. YOLO takes 200–400ms per frame, making the monitoring UI very laggy.
+**Problem:** Running YOLO inference synchronously dropped the frame rate severely (200–400 ms blocking on CPU), making the monitoring UI laggy.
 
-**Solution:** Moved YOLO inference into a separate daemon thread. The main loop shares the latest frame via `threading.Lock()` and reads `phone_detected_global` without waiting:
-
-```python
-yolo_lock = threading.Lock()
-
-def yolo_worker():
-    global phone_detected_global, phone_boxes_global, yolo_frame
-    while True:
-        with yolo_lock:
-            frame = yolo_frame.copy() if yolo_frame is not None else None
-        if frame is None:
-            continue
-        # run inference ...
-
-yolo_thread = threading.Thread(target=yolo_worker, daemon=True)
-yolo_thread.start()
-```
+**Solution:** Isolated camera capture (`ThreadedCamera`) and YOLO inference (`AsyncPhoneDetector` in `main.py`) in daemon threads synchronized with `threading.Lock()`. The main loop submits frames (`submit_frame`) and reads the latest `320px` / `conf=0.4` detections (`get_latest`) with `>= 2%` bounding-box area filtering without blocking `ProctorPipeline`.
 
 ---
 
@@ -807,13 +822,9 @@ supabase.auth.reset_password_for_email(
 
 **Solution (three parts):**
 
-1. Added `--add-data "computer_vision;computer_vision"` to bundle the directory
-2. Added `--hidden-import` flags for specific submodules
-3. Inserted `BASE_PATH` into `sys.path` at runtime:
-
-```python
-sys.path.insert(0, os.path.join(BASE_PATH, 'computer_vision'))
-```
+1. Bundled `("computer_vision", "computer_vision")` and `("yolov8n.pt", ".")` in `ProctorAI.spec` and `--add-data` flags in `.github/workflows/build.yml`
+2. Added `--hidden-import` entries for `computer_vision.core` (`geometry`, `calibration`, `temporal_features`, `pipeline`) and `computer_vision.behavior_analysis` (`attention_score`, `suspicious_score`, `temporal_fusion`)
+3. Inserted `os.path.join(BASE_PATH, "computer_vision")` into `sys.path` at runtime in `main.py`
 
 ---
 
