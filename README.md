@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  AI-powered real-time exam monitoring system using computer vision to detect suspicious activities such as phone usage, head movement, eye closure, and talking, combined with a modern analytics dashboard for student behavior tracking.
+  AI-powered real-time exam monitoring system combining canonical 3D head-pose estimation, per-session baseline calibration, asynchronous YOLOv8 phone detection, calibrated temporal behavioral fusion with SHAP risk drivers, and a cloud analytics dashboard.
 </p>
 
 ---
@@ -31,11 +31,11 @@
 ## Table of Contents
 
 - [Overview](#overview)
-- [Real-World Evaluation & Live Dataset](#real-world-evaluation--live-dataset)
+- [Evaluation & Benchmarks](#evaluation--benchmarks)
 - [System Architecture](#system-architecture)
 - [Features](#features)
 - [Project Structure](#project-structure)
-- [Screenshots](#screenshots)
+- [Web Interface Screenshots](#web-interface-screenshots)
 - [Technology Stack](#technology-stack)
 - [How It Works](#how-it-works)
 - [Computer Vision Modules](#computer-vision-modules)
@@ -43,7 +43,7 @@
 - [API Reference](#api-reference)
 - [Database Schema](#database-schema)
 - [Installation & Setup](#installation--setup)
-- [Benchmarks & Reproducibility](#benchmarks--reproducibility)
+- [Reproducing Benchmarks & Tests](#reproducing-benchmarks--tests)
 - [Building the EXE](#building-the-exe)
 - [Deployment](#deployment)
 - [Known Difficulties & Solutions](#known-difficulties--solutions)
@@ -65,27 +65,39 @@ The system was designed to solve a real problem: **how can a teacher monitor mul
 
 ---
 
-## Real-World Evaluation & Live Dataset
+## Evaluation & Benchmarks
 
-ProctorAI has been field-tested and benchmarked using real classroom examination environments:
+ProctorAI is verified through automated unit/integration tests and five reproducible public benchmarks under [experiments/](experiments/):
 
-- **35+ Live Students Evaluated:** Monitored across real-time test sessions under varying lighting conditions, camera resolutions, and network conditions.
-- **3,500+ Behavioral Data Points:** Over 3,500 continuous monitoring log entries stored and analyzed in PostgreSQL / Supabase, validating accuracy for head pose estimation, Eye Aspect Ratio (EAR), Mouth Aspect Ratio (MAR), and YOLOv8 phone detection.
-- **Multi-Client Stress Testing:** Proven stability supporting concurrent student monitoring streams with non-blocking threaded logging, smart pagination, and real-time dashboard analytics.
+- **Automated Test Suite (`tests/`):** `18` deterministic `pytest` checks covering canonical 3D `solvePnP` & iris gaze geometry, MAD session calibration, Δt-weighted FPS-invariant sliding windows, `TemporalBehaviorScorer`, and FastAPI `/log` + pagination routes.
+- **Operational Telemetry Deployment:** The deployed desktop-to-Supabase pipeline processed live sessions across `35+` examinees (`3,500+` anonymized records), validating continuous telemetry logging and dashboard analytics with zero raw webcam frames uploaded.
 
-| Metric | Benchmark Result | Description |
+| Benchmark / Module | Dataset / Scope | Key Verified Metric |
 | :--- | :--- | :--- |
-| Active Students Tested | 35+ Students | Authenticated live students monitored across real testing sessions |
-| Logged Data Points | 3,500+ Records | High-frequency behavioral telemetry stored in PostgreSQL |
-| Detection Speed | 30–60 FPS | Low-latency inference with conditional FaceMesh and threaded YOLO |
-| Logging Frequency | Every 5 Seconds | Non-blocking async background telemetry pipeline |
-| Dashboard Querying | Smart Auto-Pagination | Capable of querying 10,000+ logs with sub-100ms response time |
+| **Canonical 3D `solvePnP` (`exp1`)** | BIWI Kinect (`20` subjects, `12,160` valid / `9,282` envelope frames) | `8.65° ± 2.55°` mean MAE (`6.12°` pitch w/ session offset) vs legacy `29.15° ± 7.88°` (`p = 3.81e-6`); false-forward at `>= 30°` reduced from `34.19%` to `0.15%` |
+| **Eye-Closure / Drowsiness (`exp2`)** | `23,116` images (`15,917` faces; `n = 128` stem-clean test) | `0.905–0.907` AUROC (LightGBM / RF) vs `0.783` fixed `EAR < 0.20` rule |
+| **Phone Detection (`exp3`)** | MS COCO `val2017` (`4,952` images; `59` foreground `>= 2%` phones) | `90.9%` precision, `0.06%` neg FPR at `320px` + `>= 2%` area filter in `17.0 ms` CPU (`1.75×` speedup vs `640px`) |
+| **Temporal Fusion (`exp4`)** | DAiSEE (`7,918` clips / `101` subjects; `1,638` official test) | Prior-calibrated LogReg: `0.783` test AUROC, `0.269` AUPRC, `0.044` Brier (`p = 3.43e-49` McNemar vs heuristic `S0`); `15/10` vs `30` FPS invariance `r >= 0.998` |
+| **CPU & Backend Profiling (`exp5`)** | Desktop CV loop + in-process `FastAPI TestClient` harness | Main loop `18.29 ms` (`~54.7 FPS`), async `YOLOv8n @ 320px` `15.87 ms`, Linear SHAP `0.53 ms`; `3,500`-row paginated read `86.3 ms` (`30.95 ms` mean per-student across `35` threads) |
 
 ---
 
 ## System Architecture
 
-![System Architecture](screenshots/system_architecture.png)
+```mermaid
+flowchart LR
+    subgraph Client["Desktop Client (main.py)"]
+        CAM["ThreadedCamera (640px cap)"] --> PIPE["ProctorPipeline (geometry + SessionCalibrator)"]
+        CAM --> YOLO["AsyncPhoneDetector (YOLOv8n 320px daemon)"]
+        YOLO --> PIPE
+        PIPE --> WIN["TemporalWindowExtractor (10s / 2s Δt features)"]
+        WIN --> SCORE["TemporalBehaviorScorer (Calibrated LogReg + SHAP)"]
+    end
+
+    SCORE -- "HTTPS POST /log (every 5s)" --> API["FastAPI Backend (Render)"]
+    API -- "SQL / Auth" --> DB["Supabase (PostgreSQL + Auth)"]
+    API -- "HTTPS GET /logs /alerts (every 10s)" --> WEB["Teacher & Student Dashboards (Netlify)"]
+```
 
 **Data Flow:**
 
@@ -121,8 +133,8 @@ ProctorAI has been field-tested and benchmarked using real classroom examination
 
 | Feature                 | Description                                                                 |
 | ----------------------- | --------------------------------------------------------------------------- |
-| Total Logs Count        | Displays total monitoring events (supporting 3,500+ records via pagination) |
-| Active Students Pill    | Real-time live count badge showing all unique active students (35+ students) |
+| Total Logs Count        | Displays total monitoring events (up to 10,000 rows via `/logs` pagination) |
+| Active Students Pill    | Live count badge showing unique active students                             |
 | Instant Student Search  | Real-time zero-latency search box filtering logs by student name or email   |
 | Student Dropdown Filter | Dynamic dropdown to filter analytics and charts for a single student        |
 | Avg Attention           | Average attention score across all logs / filtered student                  |
@@ -175,7 +187,7 @@ ProctorAI/
 ├── ProctorAI.spec                             # PyInstaller build spec
 ├── LICENSE                                    # MIT License
 │
-├── screenshots/                               # Project screenshots and UI previews
+├── screenshots/                               # Web dashboard and authentication UI screenshots
 │
 ├── computer_vision/                           # Modular perception, calibration, and scoring package
 │   ├── core/
@@ -243,63 +255,21 @@ ProctorAI/
 
 ---
 
-## Screenshots
-
-### Project Overview & Showcase
-![Project Overview & Showcase](screenshots/Thumbnil.png)
-Complete end-to-end system overview of ProctorAI proctoring and teacher analytics dashboard.
-
-### Desktop Client - Login Page
-![Login Page](screenshots/dekstop_application.exe_login_pgae.png)
-Student enters email and password to authenticate and begin monitoring session.
-
-### Frontend - Login Page
-![Login Page](screenshots/login_page.png)
-Web-based login page for accessing dashboards.
-
-### Frontend - Signup Page
-![Signup Page](screenshots/signup_page.png)
-Student registration page with email, password, full name, and student ID.
-
-### Frontend - Signup Authentication
-![Signup Auth](screenshots/signup_auth.png)
-Email verification prompt for new accounts.
-
-### Frontend - Password Reset
-![Password Reset](screenshots/reset_auth.png)
-Password reset email authentication flow.
+## Web Interface Screenshots
 
 ### Teacher Dashboard
 ![Teacher Dashboard](screenshots/teachers_dashboard.png)
-Comprehensive dashboard showing real-time monitoring data, charts, alerts, and student logs.
+Real-time analytics dashboard showing monitoring metrics, charts, high-suspicious alerts, and paginated student logs.
 
 ### Student Dashboard
 ![Student Dashboard](screenshots/student_dashboard.png)
-Personal dashboard showing individual scores, status, and improvement tips.
+Personal dashboard showing individual attention/suspicious scores, status badge, and improvement tips.
 
-### Database Schema
-![Database](screenshots/database.png)
-Supabase database tables structure.
+### Authentication & Account Flows
 
-### Computer Vision - Face Detection
-![Face Detection](screenshots/opencv1.png)
-MediaPipe face mesh detection visualization.
-
-### Computer Vision - Face Mesh
-![Face Mesh](screenshots/opencv2.png)
-478-point facial landmark detection.
-
-### Computer Vision - Eye Tracking
-![Eye Tracking](screenshots/opencv3.png)
-Eye aspect ratio calculation for blink detection.
-
-### Computer Vision - Mouth Tracking
-![Mouth Tracking](screenshots/opencv4.png)
-Mouth aspect ratio for talking detection.
-
-### Computer Vision - Head Pose
-![Head Pose](screenshots/opencv5.png)
-3D head pose estimation with solvePnP.
+| Login | Student Signup | Email Verification | Password Reset |
+| :---: | :---: | :---: | :---: |
+| ![Login Page](screenshots/login_page.png) | ![Signup Page](screenshots/signup_page.png) | ![Signup Auth](screenshots/signup_auth.png) | ![Password Reset](screenshots/reset_auth.png) |
 
 ---
 
@@ -455,12 +425,9 @@ Threading: daemon worker synchronized via threading.Lock() in main.py
 2. `TemporalBehaviorScorer` loads `computer_vision/behavior_analysis/temporal_fusion_model.joblib` (`mode = "trained_ml_fusion"`), or falls back to calibrated logistic priors (`mode = "calibrated_logistic_prior"`).
 3. Risk probability `p` maps to `suspicious_score = round(100 * p)` and `attention_score = 100 - suspicious_score` (both clipped to `0–100`), alongside the top-3 positive risk drivers (`top_risk_drivers`) extracted via SHAP (`LinearExplainer` / `TreeExplainer`).
 
-### Legacy Heuristic Baseline (`score_legacy_heuristic`)
+### Legacy Ablation Baseline (`score_legacy_heuristic`)
 
-Retained in `AttentionScorer` and `SuspiciousScorer` for controlled ablation comparisons:
-
-- **Attention Score (`100 − deductions`, clamped `>= 0`)**: No face `−40`, Phone `−30`, Multiple faces `−30`, Eyes closed `−20`, Not looking forward `−15`, Talking `−10`.
-- **Suspicious Score (`0 + additions`, clamped `<= 100`)**: Phone `+40`, Multiple faces `+30`, Talking `+20`, No face `+20`, Not looking forward `+15`, Eyes closed `+10` (`>= 50` triggers high-alert storage in `alerts`).
+Fixed-threshold deductions/additions in `AttentionScorer` and `SuspiciousScorer` are retained strictly via `TemporalBehaviorScorer.score_legacy_heuristic(...)` for controlled `S0` ablation comparisons (`>= 50` suspicious threshold triggers `alerts` storage).
 
 ---
 
@@ -599,7 +566,7 @@ python -m http.server 8080
 
 ---
 
-## Benchmarks & Reproducibility
+## Reproducing Benchmarks & Tests
 
 ### Running the Unit Tests
 
@@ -620,16 +587,6 @@ python experiments/exp4_daisee_fusion.py
 python experiments/exp5_robustness_and_profiling.py
 python experiments/regenerate_figures.py
 ```
-
-### Quantitative Benchmark Summary
-
-| Benchmark / Module | Dataset / Scope | Key Verified Metric |
-| :--- | :--- | :--- |
-| **Canonical 3D `solvePnP` (`exp1`)** | BIWI Kinect (`20` subjects, `12,160` valid / `9,282` envelope frames) | `8.65° ± 2.55°` mean MAE (`6.12°` pitch w/ session offset) vs legacy `29.15° ± 7.88°` (`p = 3.81e-6`); false-forward at `>= 30°` reduced from `34.19%` to `0.15%` |
-| **Eye-Closure / Drowsiness (`exp2`)** | `23,116` images (`15,917` faces; `n = 128` stem-clean test) | `0.905–0.907` AUROC (LightGBM / RF) vs `0.783` fixed `EAR < 0.20` rule |
-| **Phone Detection (`exp3`)** | MS COCO `val2017` (`4,952` images; `59` foreground `>= 2%` phones) | `90.9%` precision, `0.06%` neg FPR at `320px` + `>= 2%` area filter in `17.0 ms` CPU (`1.75×` speedup vs `640px`) |
-| **Temporal Fusion (`exp4`)** | DAiSEE (`7,918` clips / `101` subjects; `1,638` official test) | Prior-calibrated LogReg: `0.783` test AUROC, `0.269` AUPRC, `0.044` Brier (`p = 3.43e-49` McNemar vs heuristic `S0`); `15/10` vs `30` FPS invariance `r >= 0.998` |
-| **CPU & Backend Profiling (`exp5`)** | Desktop CV loop + FastAPI pagination stress test | Main loop `18.29 ms` (`~54.7 FPS`), async `YOLOv8n @ 320px` `15.87 ms`, Linear SHAP `0.53 ms`; 3,500-row paginated read `86.3 ms` |
 
 ---
 
@@ -691,10 +648,9 @@ Output will be in `dist/ProctorAI/` (or use the `--onefile` CLI command from `.g
 
 ### Database & Auth — Supabase
 
-- PostgreSQL database with tables: `monitoring_logs`, `alerts`, `users`, `sessions`, `exams`
-- Supabase Auth handles signup, login, email verification, and password reset
-- **Custom Gmail SMTP** configured so all emails come from `ProctorAI <masud.nil74@gmail.com>`
-- Supabase URL Configuration set to Netlify URL so email links redirect correctly
+- PostgreSQL database storing `monitoring_logs` and `alerts` tables
+- Supabase Auth handles signup, login, email verification, password reset, and user metadata (`full_name`, `role`, `student_id`)
+- **Custom Gmail SMTP** configured so emails send from `ProctorAI`
 
 ---
 
@@ -805,14 +761,7 @@ Supabase Dashboard → Authentication → URL Configuration:
 - **Site URL:** `https://ai-classroom-exam-monitoring.netlify.app`
 - **Redirect URLs:** added base URL and `https://ai-classroom-exam-monitoring.netlify.app/**`
 
-Updated `auth.py` to pass the redirect URL explicitly:
-
-```python
-supabase.auth.reset_password_for_email(
-    data.email,
-    {"redirect_to": "https://ai-classroom-exam-monitoring.netlify.app"}
-)
-```
+Updated `backend/routes/auth.py` (`forgot_password`) to pass `redirect_to` explicitly in `supabase.auth.reset_password_for_email(...)`.
 
 ---
 
