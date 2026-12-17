@@ -1,0 +1,11 @@
+{
+  "total_images": 23116,
+  "detected_images": 15917,
+  "detection_rate": 0.6885706869700641,
+  "official_test_n": 1562,
+  "stem_clean_test_n": 128,
+  "train_test_stem_overlap_removed": 1434,
+  "unique_group_cv_n": 5541,
+  "mcnemar_rule_vs_lgbm_p": 0.7003113729368903,
+  "mean_facemesh_ms": 9.004816287366397
+}

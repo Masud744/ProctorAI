@@ -1,0 +1,8 @@
+{
+  "total_images": 4952,
+  "gt_phone_images": 214,
+  "gt_foreground_phone_images_ge2pct": 59,
+  "mean_ms_320": 17.02472876474436,
+  "mean_ms_640": 29.842431116518288,
+  "speedup_320_vs_640": 1.7528873163793042
+}

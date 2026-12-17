@@ -1,0 +1,17 @@
+feature,mean_abs_shap
+ear_std,0.2835582499218898
+mar_var_short,0.28050967455585635
+max_eye_closure_sec,0.2429766313625299
+gaze_dev_mean,0.21464659780800052
+roll_abs_mean,0.1897207432880095
+ear_rel_mean,0.15821334922785243
+yaw_abs_mean,0.1422775171162267
+pitch_abs_mean,0.1330862967106735
+perclos,0.10782662971778924
+blink_rate_per_min,0.06868960734408448
+max_away_sec,0.06084545776074201
+off_axis_ratio,0.054365180317453556
+multi_face_ratio,0.019102855336184915
+mar_peak_ratio,0.005158483551845242
+face_presence_ratio,0.0
+phone_detected_ratio,0.0

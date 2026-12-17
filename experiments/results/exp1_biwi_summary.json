@@ -1,0 +1,19 @@
+{
+  "total_frames": 15678,
+  "detected_frames": 12160,
+  "detection_rate": 0.775609133818089,
+  "subjects_evaluated": 20,
+  "sequences_evaluated": 24,
+  "within_envelope_frames": 9282,
+  "out_of_envelope_frames": 2878,
+  "out_of_envelope_mae3_deg": 8.916318615820272,
+  "legacy_false_forward_at_gt_ge30deg": 0.34188817598533455,
+  "canonical_false_forward_at_gt_ge30deg": 0.001466544454628781,
+  "pearson_r_yaw_env": 0.9057143636475451,
+  "pearson_r_pitch_env": 0.9150714461869465,
+  "wilcoxon_legacy_vs_canonical_py_stat": 1.0,
+  "wilcoxon_legacy_vs_canonical_py_p": 3.814697265625e-06,
+  "mean_mesh_ms": 11.619298298687772,
+  "mean_pnp_ms": 0.4683833928460314,
+  "mean_legacy_pnp_ms": 0.3685537707247882
+}

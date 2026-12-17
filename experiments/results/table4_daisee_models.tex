@@ -1,0 +1,18 @@
+\begin{table}[t!]
+\caption{Temporal fusion model comparison on DAiSEE subject-disjoint 5-fold CV and official test split (Mean $\pm$ SD across 3 seeds).}
+\label{tab:daisee_models}
+\begin{tabular}{lcccccc}
+\toprule
+Model & 5-Fold CV AUROC & 5-Fold CV AUPRC & CV Sens@10\%FPR & Off. Test AUROC & Off. Test AUPRC & Off. Test Brier \\
+\midrule
+LogisticRegression & 0.705 $\pm$ 0.000 & 0.191 $\pm$ 0.000 & 0.400 $\pm$ 0.000 & 0.787 $\pm$ 0.000 & 0.263 $\pm$ 0.000 & 0.204 \\
+LogisticRegression (Calibrated Prior) & 0.701 $\pm$ 0.000 & 0.195 $\pm$ 0.000 & 0.396 $\pm$ 0.000 & 0.783 $\pm$ 0.000 & 0.269 $\pm$ 0.000 & 0.044 \\
+RandomForest & 0.679 $\pm$ 0.001 & 0.175 $\pm$ 0.001 & 0.401 $\pm$ 0.003 & 0.744 $\pm$ 0.001 & 0.211 $\pm$ 0.006 & 0.155 \\
+HistGradientBoosting & 0.641 $\pm$ 0.000 & 0.161 $\pm$ 0.000 & 0.355 $\pm$ 0.000 & 0.679 $\pm$ 0.000 & 0.196 $\pm$ 0.000 & 0.133 \\
+LightGBM & 0.652 $\pm$ 0.006 & 0.180 $\pm$ 0.002 & 0.363 $\pm$ 0.003 & 0.692 $\pm$ 0.006 & 0.223 $\pm$ 0.013 & 0.107 \\
+LightGBM (Calibrated Prior) & 0.667 $\pm$ 0.002 & 0.164 $\pm$ 0.003 & 0.360 $\pm$ 0.008 & 0.708 $\pm$ 0.008 & 0.193 $\pm$ 0.005 & 0.048 \\
+XGBoost & 0.655 $\pm$ 0.004 & 0.163 $\pm$ 0.002 & 0.350 $\pm$ 0.005 & 0.714 $\pm$ 0.006 & 0.177 $\pm$ 0.012 & 0.138 \\
+1D-CNN+BiGRU & 0.646 $\pm$ 0.015 & 0.166 $\pm$ 0.006 & 0.353 $\pm$ 0.016 & 0.663 $\pm$ 0.004 & 0.218 $\pm$ 0.022 & 0.157 \\
+\bottomrule
+\end{tabular}
+\end{table}

@@ -5,6 +5,12 @@ __pycache__/
 *.pyo
 *.pyd
 .env
+.env.*
+**/.env
+*.pem
+*.key
+credentials.json
+.pytest_cache/
 .cache/
 *.pt
 *.pth
@@ -14,3 +20,10 @@ __pycache__/
 node_modules/
 dist/
 build/
+paper/
+experiments/data/
+experiments/cache/
+experiments/figures/
+experiments/results/*.parquet
+experiments/results/*.npz
+screenshots/ChatGPT Image*

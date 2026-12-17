@@ -1,0 +1,18 @@
+\begin{table}[t!]
+\caption{Cell-phone detection ablation on COCO val2017 across input sizes and bounding-box area thresholds.}
+\label{tab:coco_phone}
+\begin{tabular}{lccccccc}
+\toprule
+Input Size & Area Filter & All Precision & All Recall & All F1 & Foreground ($\ge$2\%) Recall & Neg FPR (\%) & CPU Latency (ms) \\
+\midrule
+320x320 & No filter & 0.898000 & 0.206000 & 0.335000 & 0.475000 & 0.11\% & 17.000000 \\
+320x320 & $\ge$ 0.5\% & 0.898000 & 0.206000 & 0.335000 & 0.475000 & 0.11\% & 17.000000 \\
+320x320 & $\ge$ 1.0\% & 0.907000 & 0.182000 & 0.304000 & 0.475000 & 0.08\% & 17.000000 \\
+320x320 & $\ge$ 2.0\% (Prod) & 0.909000 & 0.140000 & 0.243000 & 0.475000 & 0.06\% & 17.000000 \\
+640x640 & No filter & 0.774000 & 0.336000 & 0.469000 & 0.576000 & 0.44\% & 29.800000 \\
+640x640 & $\ge$ 0.5\% & 0.797000 & 0.276000 & 0.410000 & 0.559000 & 0.32\% & 29.800000 \\
+640x640 & $\ge$ 1.0\% & 0.831000 & 0.229000 & 0.359000 & 0.542000 & 0.21\% & 29.800000 \\
+640x640 & $\ge$ 2.0\% (Prod) & 0.857000 & 0.168000 & 0.281000 & 0.542000 & 0.13\% & 29.800000 \\
+\bottomrule
+\end{tabular}
+\end{table}

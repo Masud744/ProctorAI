@@ -1,0 +1,19 @@
+\begin{table}[t!]
+\caption{CPU-only module latency breakdown on AMD Ryzen 5 3500X (640x480 frames).}
+\label{tab:cpu_profile}
+\begin{tabular}{lccc}
+\toprule
+Pipeline Component & Mean (ms) & SD (ms) & P95 (ms) \\
+\midrule
+MediaPipe FaceDetection & 4.000000 & 1.200000 & 5.760000 \\
+MediaPipe FaceMesh (Refined) & 6.180000 & 2.200000 & 10.750000 \\
+3D SQPNP + EAR/MAR/Gaze & 0.340000 & 0.230000 & 0.690000 \\
+SessionCalibrator + Temporal & 0.420000 & 0.160000 & 0.790000 \\
+Fusion Scorer (LogReg Inference) & 0.550000 & 0.130000 & 0.840000 \\
+Fusion Scorer (+ Linear SHAP) & 0.530000 & 0.150000 & 0.950000 \\
+Fusion Scorer (+ LGBM TreeSHAP) & 1.930000 & 1.180000 & 3.070000 \\
+End-to-End Main CV Loop & 18.290000 & 3.380000 & 23.700000 \\
+YOLOv8n @ 320px (Async Worker) & 15.870000 & 1.330000 & 17.970000 \\
+\bottomrule
+\end{tabular}
+\end{table}

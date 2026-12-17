@@ -1,0 +1,38 @@
+{
+  "total_clips": 7918,
+  "total_subjects": 101,
+  "positive_low_engagement": 485,
+  "positive_rate": 0.0612528416266734,
+  "official_test_clips": 1638,
+  "official_test_subjects": 19,
+  "dual_class_subjects_wilcoxon_n": 84,
+  "wilcoxon_s0_vs_s4b_subject_auc_p": 0.14314062528434557,
+  "mcnemar_s0_vs_s4b_oof_p": 4.03954694093001e-233,
+  "mcnemar_s0_vs_s4b_test_p": 3.426411311949204e-49,
+  "uncal_logreg_cv_auc": 0.7263648732803422,
+  "uncal_logreg_test_auc": 0.8020908298928071,
+  "secondary_disengaged_or_bored_cv_auc": 0.5686888399354622,
+  "saved_model_mode": "trained_ml_fusion",
+  "fps_invariance": {
+    "perclos": {
+      "mae_30_vs_15": 0.002527118732838028,
+      "mae_30_vs_10": 0.004621240273414187,
+      "pearson_30_vs_15": 0.999925937794178
+    },
+    "away": {
+      "mae_30_vs_15": 0.004777777777777783,
+      "mae_30_vs_10": 0.006518518518518531,
+      "pearson_30_vs_15": 0.9997495871397156
+    },
+    "face": {
+      "mae_30_vs_15": 0.0,
+      "mae_30_vs_10": 0.0,
+      "pearson_30_vs_15": 1.0
+    },
+    "marvar": {
+      "mae_30_vs_15": 2.029433032645072e-05,
+      "mae_30_vs_10": 3.371606577781485e-05,
+      "pearson_30_vs_15": 0.9981517997625228
+    }
+  }
+}

@@ -1,0 +1,11 @@
+Condition,Face Det (%),Mesh Valid (%),Env Valid (%),Mean 3D MAE (deg),Mean EAR
+Clean (Baseline),89.6%,78.8%,61.2%,8.09,0.319
+Low Light (alpha=0.50),88.3%,75.0%,57.5%,8.46,0.321
+Low Light (alpha=0.25),80.8%,61.7%,47.9%,8.67,0.315
+Low Light (alpha=0.12),64.2%,42.1%,39.2%,8.52,0.301
+Gaussian Blur (sigma=1.5),87.9%,72.1%,59.2%,8.66,0.300
+Gaussian Blur (sigma=3.0),82.5%,57.5%,48.8%,9.18,0.311
+Resolution 0.50x (320x240),88.8%,76.7%,60.8%,8.52,0.315
+Resolution 0.25x (160x120),85.8%,67.5%,57.1%,9.62,0.297
+Eyeglass Glare (opacity=0.45),89.2%,79.6%,61.7%,8.33,0.313
+Eyeglass Glare (opacity=0.75),89.6%,76.2%,58.3%,8.08,0.315

@@ -40,6 +40,7 @@
 - [API Reference](#api-reference)
 - [Database Schema](#database-schema)
 - [Installation & Setup](#installation--setup)
+- [Benchmarks & Reproducibility](#benchmarks--reproducibility)
 - [Building the EXE](#building-the-exe)
 - [Deployment](#deployment)
 - [Known Difficulties & Solutions](#known-difficulties--solutions)
@@ -57,7 +58,7 @@ The system was designed to solve a real problem: **how can a teacher monitor mul
 
 - Dashboard: [https://ai-classroom-exam-monitoring.netlify.app](https://ai-classroom-exam-monitoring.netlify.app)
 - Backend API: [https://ai-classroom-exam-monitoring.onrender.com](https://ai-classroom-exam-monitoring.onrender.com)
-- Download Client: [GitHub Releases](https://github.com/Masud744/ai-classroom-exam-monitoring/releases)
+- Download Client: [GitHub Releases](https://github.com/Masud744/ProctorAI/releases)
 
 ---
 
@@ -102,12 +103,12 @@ ProctorAI has been field-tested and benchmarked using real classroom examination
 | ----------------------- | ---------------------------------------------------------- |
 | Face Detection          | Detects whether a face is present using MediaPipe          |
 | Multiple Face Detection | Flags when more than one person is visible                 |
-| Eye Tracking            | Calculates Eye Aspect Ratio (EAR) to detect closed eyes    |
-| Head Pose Estimation    | 3D head pose via solvePnP — detects looking away           |
-| Talking Detection       | MAR variance over rolling 10-frame window                  |
-| Phone Detection         | YOLOv8n model — detects mobile phones in frame             |
-| Attention Score         | 0–100 score based on positive behaviors                    |
-| Suspicious Score        | 0–100 score based on suspicious behaviors                  |
+| Eye Tracking            | Session-calibrated Eye Aspect Ratio (EAR) & PERCLOS eye-closure tracking     |
+| Head Pose Estimation    | Canonical 3D solvePnP with reprojection/envelope gating & iris gaze offset   |
+| Talking Detection       | Delta-t normalized MAR variance & peak ratio across sliding time windows     |
+| Phone Detection         | YOLOv8n model — detects mobile phones in frame                               |
+| Attention Score         | Calibrated 0–100 attention score from temporal behavioral fusion             |
+| Suspicious Score        | Calibrated 0–100 risk score with top-3 SHAP risk attributions                |
 | Auto Logging            | Sends data every 5 seconds via background thread           |
 | Login Window            | Tkinter-based login authenticating against the backend     |
 | Visual Overlay          | Real-time panel showing all detection flags and score bars |
@@ -159,51 +160,82 @@ ProctorAI has been field-tested and benchmarked using real classroom examination
 ## Project Structure
 
 ```
-ai-classroom-exam-monitoring/
+ProctorAI/
 │
-├── main.py                          # Student monitoring client (EXE entry point)
-├── yolov8n.pt                       # YOLOv8 nano model weights
-├── requirements.txt                 # Python dependencies (root level)
-├── install.bat                      # First-time setup script for students
-├── run.bat                          # Launch script for students
-├── Procfile                         # Render deployment config
-├── runtime.txt                      # Python version for Render
-├── ProctorAI.spec                   # PyInstaller build spec
-├── LICENSE                           # MIT License
+├── main.py                                    # Student monitoring client (desktop / EXE entry point)
+├── yolov8n.pt                                 # YOLOv8 nano model weights (bundled for EXE/desktop detection)
+├── requirements.txt                           # Runtime Python dependencies
+├── requirements-research.txt                  # Evaluation, benchmarking, and test dependencies
+├── pytest.ini                                 # Pytest configuration (pythonpath and testpaths)
+├── install.bat / run.bat / run.sh             # Local setup and launch scripts
+├── Procfile / runtime.txt                     # Render deployment config
+├── ProctorAI.spec                             # PyInstaller build spec
+├── LICENSE                                    # MIT License
 │
-├── screenshots/                     # Project screenshots and images
+├── screenshots/                               # Project screenshots and UI previews
 │
-├── computer_vision/                 # All CV logic
-│   └── behavior_analysis/
-│       ├── attention_score.py       # AttentionScorer class — computes 0-100 attention
-│       └── suspicious_score.py     # SuspiciousScorer class — computes 0-100 suspicion
+├── computer_vision/                           # Modular perception, calibration, and scoring package
+│   ├── core/
+│   │   ├── geometry.py                        # Canonical 3D solvePnP pose, iris gaze, EAR, MAR
+│   │   ├── calibration.py                     # Per-session MAD-based baseline calibration
+│   │   ├── temporal_features.py               # Delta-t normalized 10s/2s sliding-window features
+│   │   └── pipeline.py                        # Headless ProctorPipeline runtime orchestrator
+│   ├── behavior_analysis/
+│   │   ├── temporal_fusion.py                 # Calibrated ML fusion + SHAP attribution scorer
+│   │   ├── temporal_fusion_model.joblib       # Pretrained calibrated logistic fusion artifact
+│   │   ├── attention_score.py                 # Legacy rule-based AttentionScorer baseline
+│   │   └── suspicious_score.py                # Legacy rule-based SuspiciousScorer baseline
+│   ├── face_detection/                        # Face presence and FaceMesh landmark modules
+│   ├── eye_tracking/                          # Eye Aspect Ratio tracking module
+│   ├── mouth_detection/                       # Mouth Aspect Ratio talking detection module
+│   ├── head_pose/                             # Head pose module
+│   ├── phone_detection/                       # Threaded YOLOv8n phone detector
+│   ├── sleep_detection/                       # Eye-closure fatigue helper
+│   └── utils/
+│       └── helpers.py                         # Shared overlay drawing utilities
 │
-├── backend/                         # FastAPI backend
-│   ├── main.py                      # FastAPI app + CORS + router registration
-│   ├── database.py                  # Supabase client initialization
-│   ├── models.py                    # Pydantic models (MonitoringLog etc.)
-│   ├── requirements.txt             # Backend-specific dependencies
+├── backend/                                   # FastAPI backend
+│   ├── main.py                                # FastAPI app + CORS + router registration
+│   ├── database.py                            # Supabase client initialization
+│   ├── models.py                              # Pydantic models (MonitoringLog etc.)
+│   ├── requirements.txt                     # Backend-specific dependencies
 │   └── routes/
-│       ├── auth.py                  # /signup /login /forgot-password
-│       └── logs.py                  # /log /logs /students /alerts
+│       ├── auth.py                            # /signup /login /forgot-password
+│       └── logs.py                            # /log /logs /students /alerts
 │
-├── frontend/                        # Web dashboard (static HTML/CSS/JS)
-│   ├── index.html                   # Login + Signup + Forgot Password page
-│   ├── style.css                    # Login page styles
-│   ├── script.js                    # Login/signup/forgot logic
-│   ├── config.js                    # API base URL config
+├── frontend/                                  # Web dashboard (static HTML/CSS/JS)
+│   ├── index.html                             # Login + Signup + Forgot Password page
+│   ├── style.css                              # Login page styles
+│   ├── script.js                              # Login/signup/forgot logic
+│   ├── config.js                              # API base URL config
 │   ├── teacher/
-│   │   ├── index.html               # Teacher dashboard
+│   │   ├── index.html                         # Teacher dashboard
 │   │   ├── style.css
-│   │   └── script.js               # Charts, logs, student filter logic
+│   │   └── script.js                          # Charts, logs, student filter logic
 │   └── student/
-│       ├── index.html               # Student dashboard
+│       ├── index.html                         # Student dashboard
 │       ├── style.css
-│       └── script.js               # Personal scores, tips, chart logic
+│       └── script.js                          # Personal scores, tips, chart logic
+│
+├── experiments/                               # Reproducible benchmark & evaluation suite
+│   ├── common.py                              # Shared I/O, plotting, and seed helpers
+│   ├── exp1_biwi_pose.py                      # BIWI Kinect 3D head-pose benchmark
+│   ├── exp2_drowsiness.py                     # Subject-disjoint eye-closure/drowsiness evaluation
+│   ├── exp3_coco_phone.py                     # MS COCO val2017 mobile phone detection benchmark
+│   ├── exp4_daisee_fusion.py                  # DAiSEE temporal fusion, SHAP, and FPS invariance
+│   ├── exp5_robustness_and_profiling.py       # Perturbation robustness & CPU latency profiling
+│   ├── regenerate_figures.py                  # Deterministic Matplotlib figure regeneration
+│   └── results/                               # Saved summary JSONs, CSV/LaTeX tables, fusion models
+│
+├── tests/                                     # Unit & integration test suite
+│   ├── test_geometry.py
+│   ├── test_calibration.py
+│   ├── test_temporal_features.py
+│   └── test_fusion_and_backend.py
 │
 └── .github/
     └── workflows/
-        └── build.yml                # GitHub Actions — auto-builds ProctorAI.exe on tag push
+        └── build.yml                          # GitHub Actions — auto-builds ProctorAI.exe on tag push
 ```
 
 ---
@@ -327,20 +359,20 @@ Mouth aspect ratio for talking detection.
 
 Student opens `ProctorAI.exe`. A Tkinter window asks for email and password. Credentials are sent via HTTPS POST to `/api/auth/login`. Backend calls Supabase Auth. If login succeeds and the user role is `student`, the monitoring session begins. Teacher accounts cannot use the desktop client.
 
-### Step 2 — Camera Monitoring Loop
+### Step 2 — Camera Monitoring & Calibration Loop
 
-OpenCV opens the webcam (`cv2.VideoCapture(0)`) and begins a continuous frame loop. Every frame goes through:
+OpenCV opens the webcam (`cv2.VideoCapture`) and streams frames into `ProctorPipeline` (`computer_vision/core/pipeline.py`). Every frame passes through:
 
-1. **MediaPipe Face Detection** → face count, presence, multiple faces flag
-2. **MediaPipe Face Mesh** → 478 3D landmarks per face
-3. **EAR Calculation** → Eye Aspect Ratio from 6 landmarks per eye to detect closed eyes
-4. **MAR Calculation** → Mouth Aspect Ratio variance over rolling 10 frames to detect talking
-5. **Head Pose (solvePnP)** → rotation vector → matrix → Euler angles → ±15° forward check
-6. **YOLO Phone Detection** → separate daemon thread; flags phones ≥ 2% of frame area to reduce false positives
+1. **MediaPipe Face Detection** → face count, `face_presence`, and `multiple_faces` flag
+2. **MediaPipe Face Mesh (`refine_landmarks=True`)** → 478 3D landmarks + iris landmarks when a face is present
+3. **Metric-Normalized Geometry (`computer_vision/core/geometry.py`)** → EAR, MAR, iris horizontal gaze offset, and canonical 6-point 3D `solvePnP` head pose with reprojection-error (`<= 25 px` or `0.04 * max(W, H)`) and operating-envelope validation
+4. **Online Baseline Calibration (`SessionCalibrator`)** → adapts resting EAR, MAR, and neutral head-pose/gaze offsets from up to 30 valid frames (`max 8 s` warmup) using robust median/MAD statistics
+5. **FPS-Normalized Temporal Window (`TemporalWindowExtractor`)** → aggregates 16 Δt-weighted behavioral features across `10.0 s` and `2.0 s` sliding windows (`PERCLOS`, blink rate, max eye closure / away streaks, MAR variance, off-axis pose ratios, iris gaze deviation, phone ratio)
+6. **YOLO Phone Detection** → separate background thread checking `"cell phone"` detections with bounding-box area gating
 
-### Step 3 — Score Calculation
+### Step 3 — Score Calculation & Attribution
 
-Every frame, both Attention and Suspicious scores are recalculated from the current detection flags and displayed on the real-time overlay panel.
+`TemporalBehaviorScorer` computes calibrated risk probabilities (`suspicious_score` and `attention_score` in `0–100`) along with top-3 positive risk drivers (via SHAP when the ML fusion model is loaded, or log-odds prior contributions). Logs are queued asynchronously to the FastAPI backend.
 
 ### Step 4 — Auto Logging
 
@@ -358,29 +390,27 @@ JavaScript fetches `/api/logs` every 10 seconds. Renders Chart.js graphs, alert 
 
 ## Computer Vision Modules
 
-### Eye Tracking — EAR (Eye Aspect Ratio)
+### Eye Tracking — EAR & PERCLOS
 
 ```
         |p2 - p6| + |p3 - p5|
 EAR =  ──────────────────────
               2 * |p1 - p4|
 
-LEFT_EYE  = [33, 160, 158, 133, 153, 144]
-RIGHT_EYE = [362, 385, 387, 263, 373, 380]
-Threshold: EAR < 0.20 → eyes_closed = True
+LEFT_EYE_IDS  = (33, 160, 158, 133, 153, 144)
+RIGHT_EYE_IDS = (362, 385, 387, 263, 373, 380)
+Calibrated threshold: clamp(0.72 * median_EAR_baseline, 0.14, 0.28)
 ```
 
-### Head Pose Estimation — solvePnP
+### Canonical 3D Head Pose & Iris Gaze — solvePnP
 
 ```
-Landmarks used: [33, 263, 1, 61, 291, 199]
+HEAD_POSE_IDS = (1, 152, 33, 263, 61, 291) matched against CANONICAL_FACE_3D (mm)
 
-cv2.solvePnP()     → rotation vector
-cv2.Rodrigues()    → rotation matrix
-cv2.RQDecomp3x3()  → Euler angles (x, y, z)
-
-Forward condition:
-  -15° ≤ y_angle * 360 ≤ 15°  AND  -15° ≤ x_angle * 360 ≤ 15°
+cv2.solvePnP() + cv2.decomposeProjectionMatrix() → (pitch, yaw, roll)
+Reprojection gate: mean pixel error <= max(25.0, 0.04 * max(W, H))
+Operating envelope: |yaw| <= 50°, |pitch| <= 40°, |roll| <= 30°
+Iris gaze offset: normalized horizontal offset in [-0.5, +0.5] across landmarks (33,133,468) and (362,263,473)
 ```
 
 ### Talking Detection — MAR Variance
@@ -390,54 +420,34 @@ Forward condition:
 MAR =  ─────────────────────────────
                 2 * |p1-p5|
 
-MOUTH = [61, 81, 13, 311, 308, 402, 14, 178]
-Rolling window: deque(maxlen=10)
-np.var(mar_history) > 0.002 → talking = True
+MOUTH_IDS = (61, 81, 13, 311, 308, 402, 14, 178)
+Short sliding window (2.0 s) & 10.0 s window Δt-weighted statistics: mar_var_short, mar_peak_ratio
 ```
 
 ### Phone Detection — YOLOv8n
 
 ```
-Model: yolov8n.pt (nano — optimized for speed)
-Confidence threshold: 0.4
-Class filter: "cell phone" only
-Size filter: bounding_box_area >= frame_area * 0.02
-Threading: separate daemon thread sharing frame via threading.Lock()
+Model: yolov8n.pt (nano — optimized for CPU latency)
+Class filter: "cell phone" only with bounding-box area gating
+Threading: asynchronous background worker to avoid blocking landmark inference
 ```
 
 ---
 
 ## Score Calculation
 
-### Attention Score (0–100)
+### Primary Mode — Calibrated Temporal Fusion & Attribution (`TemporalBehaviorScorer`)
 
-Starts at 100, deducts for each negative behavior:
+1. `TemporalWindowExtractor` maintains Δt-weighted sliding windows (`10.0 s` primary, `2.0 s` short window) producing 16 time-normalized behavioral features (`FEATURE_NAMES` in `computer_vision/core/temporal_features.py`).
+2. `TemporalBehaviorScorer` loads `computer_vision/behavior_analysis/temporal_fusion_model.joblib` (`mode = "trained_ml_fusion"`), or falls back to calibrated logistic priors (`mode = "calibrated_logistic_prior"`).
+3. Risk probability `p` maps to `suspicious_score = round(100 * p)` and `attention_score = 100 - suspicious_score` (both clipped to `0–100`), alongside the top-3 positive risk drivers (`top_risk_drivers`) extracted via SHAP (`LinearExplainer` / `TreeExplainer`).
 
-| Condition           | Deduction |
-| ------------------- | --------- |
-| No face present     | −40       |
-| Phone detected      | −30       |
-| Multiple faces      | −30       |
-| Eyes closed         | −20       |
-| Not looking forward | −15       |
-| Talking             | −10       |
+### Legacy Heuristic Baseline (`score_legacy_heuristic`)
 
-Clamped to minimum 0.
+Retained in `AttentionScorer` and `SuspiciousScorer` for controlled ablation comparisons:
 
-### Suspicious Score (0–100)
-
-Starts at 0, adds for each suspicious behavior:
-
-| Condition           | Addition |
-| ------------------- | -------- |
-| Phone detected      | +40      |
-| Multiple faces      | +30      |
-| Talking             | +20      |
-| No face present     | +20      |
-| Not looking forward | +15      |
-| Eyes closed         | +10      |
-
-Clamped to maximum 100. Score ≥ 50 → red alert banner on screen + saved to `alerts` table.
+- **Attention Score (`100 − deductions`, clamped `>= 0`)**: No face `−40`, Phone `−30`, Multiple faces `−30`, Eyes closed `−20`, Not looking forward `−15`, Talking `−10`.
+- **Suspicious Score (`0 + additions`, clamped `<= 100`)**: Phone `+40`, Multiple faces `+30`, Talking `+20`, No face `+20`, Not looking forward `+15`, Eyes closed `+10` (`>= 50` triggers high-alert storage in `alerts`).
 
 ---
 
@@ -520,7 +530,7 @@ create table users (
 
 ### Option A — Download Release (For Students)
 
-1. Go to [GitHub Releases](https://github.com/Masud744/ai-classroom-exam-monitoring/releases)
+1. Go to [GitHub Releases](https://github.com/Masud744/ProctorAI/releases)
 2. Download `ProctorAI.exe` from the latest release
 3. Run the `.exe` directly — no installation needed
 4. Login with your student credentials
@@ -530,13 +540,13 @@ create table users (
 ### Option B — Run from Source (For Developers)
 
 ```bash
-git clone https://github.com/Masud744/ai-classroom-exam-monitoring.git
-cd ai-classroom-exam-monitoring
+git clone https://github.com/Masud744/ProctorAI.git
+cd ProctorAI
 
 python -m venv venv
-venv\Scripts\activate
+venv\Scripts\activate  # On Linux/macOS: source venv/bin/activate
 
-pip install opencv-python mediapipe==0.10.9 ultralytics requests numpy
+pip install -r requirements.txt
 ```
 
 Create `backend/.env`:
@@ -564,6 +574,30 @@ Open frontend locally:
 cd frontend
 python -m http.server 8080
 # Visit http://localhost:8080
+```
+
+---
+
+## Benchmarks & Reproducibility
+
+### Running the Unit Tests
+
+```bash
+pip install -r requirements-research.txt
+pytest -q
+```
+
+### Reproducing the Evaluation Suite
+
+All benchmark scripts under `experiments/` use public third-party datasets (BIWI Kinect Head Pose, Driver Drowsiness, MS COCO `val2017`, DAiSEE) placed under `experiments/data/` (gitignored). Precomputed JSON summaries, CSV/LaTeX result tables, and trained linear/tree fusion artifacts are provided in `experiments/results/`:
+
+```bash
+python experiments/exp1_biwi_pose.py
+python experiments/exp2_drowsiness.py
+python experiments/exp3_coco_phone.py
+python experiments/exp4_daisee_fusion.py
+python experiments/exp5_robustness_and_profiling.py
+python experiments/regenerate_figures.py
 ```
 
 ---
@@ -598,13 +632,7 @@ If you want to build locally on a Windows machine:
 
 ```bash
 pip install pyinstaller
-pyinstaller --onefile --windowed --name "ProctorAI" \
-  --add-data "yolov8n.pt;." \
-  --add-data "computer_vision;computer_vision" \
-  --collect-data mediapipe \
-  --hidden-import "computer_vision.behavior_analysis.attention_score" \
-  --hidden-import "computer_vision.behavior_analysis.suspicious_score" \
-  main.py
+pyinstaller ProctorAI.spec
 ```
 
 Output will be in `dist/ProctorAI.exe`.
@@ -793,7 +821,7 @@ sys.path.insert(0, os.path.join(BASE_PATH, 'computer_vision'))
 
 **Problem:** Newer versions of MediaPipe (0.10.10+) removed the `mp.solutions` API that the project relies on.
 
-**Solution:** Pinned MediaPipe to a specific compatible version everywhere — in `requirements.txt` and in the GitHub Actions workflow: `mediapipe==0.10.9`.
+**Solution:** Tested compatible `mp.solutions` runtime versions (`mediapipe==0.10.9` in the Windows CI build workflow and `mediapipe==0.10.14` in the benchmark suite).
 
 ---
 
@@ -823,7 +851,7 @@ LinkedIn: https://www.linkedin.com/in/shahriar-alom-masud
 
 ## License
 
-See [LICENSE](LICENSE) file for full MIT License details.
+See [LICENSE](LICENSE) for full MIT License details.
 
 ---
 
