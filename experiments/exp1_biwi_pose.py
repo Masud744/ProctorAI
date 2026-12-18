@@ -251,10 +251,16 @@ def evaluate_biwi(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         val_y_err = np.abs(g_val["est_yaw"] - g_val["gt_yaw"]).mean()
         val_r_err = np.abs(g_val["est_roll"] - g_val["gt_roll"]).mean()
 
+        val_py_mae = 0.5 * (val_p_err + val_y_err)
+
         env_p_err = np.abs(g_env["est_pitch"] - g_env["gt_pitch"]).mean()
         env_y_err = np.abs(g_env["est_yaw"] - g_env["gt_yaw"]).mean()
         env_r_err = np.abs(g_env["est_roll"] - g_env["gt_roll"]).mean()
         env_py_mae = 0.5 * (env_p_err + env_y_err)
+
+        leg_env_p = np.abs(g_env["legacy_pitch"] - g_env["gt_pitch"]).mean()
+        leg_env_y = np.abs(g_env["legacy_yaw"] - g_env["gt_yaw"]).mean()
+        leg_env_py_mae = 0.5 * (leg_env_p + leg_env_y)
 
         cal_p_err = np.abs(g_cal["cal_pitch"] - g_cal["gt_pitch"]).mean()
         cal_y_err = np.abs(g_cal["cal_yaw"] - g_cal["gt_yaw"]).mean()
@@ -268,9 +274,11 @@ def evaluate_biwi(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
                 "leg_pitch": leg_p_err,
                 "leg_yaw": leg_y_err,
                 "leg_py_mae": leg_py_mae,
+                "leg_env_py_mae": leg_env_py_mae,
                 "raw_pitch": val_p_err,
                 "raw_yaw": val_y_err,
                 "raw_roll": val_r_err,
+                "raw_py_mae": val_py_mae,
                 "raw_mae3": (val_p_err + val_y_err + val_r_err) / 3.0,
                 "env_pitch": env_p_err,
                 "env_yaw": env_y_err,
@@ -340,7 +348,8 @@ def evaluate_biwi(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         ).mean()
     )
 
-    wilcoxon_stat, wilcoxon_p = stats.wilcoxon(subj_df["leg_py_mae"], subj_df["env_py_mae"])
+    wilcoxon_all_stat, wilcoxon_all_p = stats.wilcoxon(subj_df["leg_py_mae"], subj_df["raw_py_mae"])
+    wilcoxon_env_stat, wilcoxon_env_p = stats.wilcoxon(subj_df["leg_env_py_mae"], subj_df["env_py_mae"])
     r_yaw = float(np.corrcoef(env["gt_yaw"], env["est_yaw"])[0, 1])
     r_pitch = float(np.corrcoef(env["gt_pitch"], env["est_pitch"])[0, 1])
 
@@ -363,12 +372,22 @@ def evaluate_biwi(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         "within_envelope_frames": int(len(env)),
         "out_of_envelope_frames": int(len(out_env)),
         "out_of_envelope_mae3_deg": out_env_mae3,
+        "legacy_all_py_mae_mean": float(subj_df["leg_py_mae"].mean()),
+        "legacy_all_py_mae_sd": float(subj_df["leg_py_mae"].std()),
+        "canonical_all_py_mae_mean": float(subj_df["raw_py_mae"].mean()),
+        "canonical_all_py_mae_sd": float(subj_df["raw_py_mae"].std()),
+        "legacy_env_py_mae_mean": float(subj_df["leg_env_py_mae"].mean()),
+        "legacy_env_py_mae_sd": float(subj_df["leg_env_py_mae"].std()),
+        "canonical_env_py_mae_mean": float(subj_df["env_py_mae"].mean()),
+        "canonical_env_py_mae_sd": float(subj_df["env_py_mae"].std()),
         "legacy_false_forward_at_gt_ge30deg": legacy_false_forward_rate,
         "canonical_false_forward_at_gt_ge30deg": env_false_forward_rate,
         "pearson_r_yaw_env": r_yaw,
         "pearson_r_pitch_env": r_pitch,
-        "wilcoxon_legacy_vs_canonical_py_stat": float(wilcoxon_stat),
-        "wilcoxon_legacy_vs_canonical_py_p": float(wilcoxon_p),
+        "wilcoxon_all_matched_py_stat": float(wilcoxon_all_stat),
+        "wilcoxon_all_matched_py_p": float(wilcoxon_all_p),
+        "wilcoxon_env_matched_py_stat": float(wilcoxon_env_stat),
+        "wilcoxon_env_matched_py_p": float(wilcoxon_env_p),
         "mean_mesh_ms": float(det["mesh_ms"].mean()),
         "mean_pnp_ms": float(det["pnp_ms"].mean()),
         "mean_legacy_pnp_ms": float(det["legacy_ms"].mean()),

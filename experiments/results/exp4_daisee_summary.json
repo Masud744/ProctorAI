@@ -7,32 +7,58 @@
   "official_test_subjects": 19,
   "dual_class_subjects_wilcoxon_n": 84,
   "wilcoxon_s0_vs_s4b_subject_auc_p": 0.14314062528434557,
+  "bootstrap_s4c_vs_s0_auroc_diff_mean": 0.02210447410651059,
+  "bootstrap_s4c_vs_s0_auroc_diff_ci95": [
+    -0.014841690799947448,
+    0.05876332376781616
+  ],
+  "bootstrap_s4c_vs_s0_auprc_diff_mean": 0.05509709570992118,
+  "bootstrap_s4c_vs_s0_auprc_diff_ci95": [
+    0.01631374654522358,
+    0.10018840232997833
+  ],
+  "bootstrap_s4d_vs_s0_auprc_diff_mean": 0.06048891965809198,
+  "bootstrap_s4d_vs_s0_auprc_diff_ci95": [
+    0.020443707466196396,
+    0.11044349291229756
+  ],
+  "mcnemar_oof_s0_right_s4c_wrong": 1754,
+  "mcnemar_oof_s0_wrong_s4c_right": 282,
   "mcnemar_s0_vs_s4b_oof_p": 4.03954694093001e-233,
+  "mcnemar_test_s0_right_s4c_wrong": 367,
+  "mcnemar_test_s0_wrong_s4c_right": 61,
   "mcnemar_s0_vs_s4b_test_p": 3.426411311949204e-49,
   "uncal_logreg_cv_auc": 0.7263648732803422,
   "uncal_logreg_test_auc": 0.8020908298928071,
   "secondary_disengaged_or_bored_cv_auc": 0.5686888399354622,
   "saved_model_mode": "trained_ml_fusion",
+  "guarded_test_auroc": 0.7699784099087156,
+  "guarded_test_auprc": 0.23120103371865222,
+  "guarded_test_brier": 0.09062250698162667,
   "fps_invariance": {
     "perclos": {
       "mae_30_vs_15": 0.002527118732838028,
       "mae_30_vs_10": 0.004621240273414187,
-      "pearson_30_vs_15": 0.999925937794178
+      "pearson_30_vs_15": 0.999925937794178,
+      "pearson_30_vs_10": 0.9997395114803969
     },
     "away": {
       "mae_30_vs_15": 0.004777777777777783,
       "mae_30_vs_10": 0.006518518518518531,
-      "pearson_30_vs_15": 0.9997495871397156
+      "pearson_30_vs_15": 0.9997495871397156,
+      "pearson_30_vs_10": 0.9996549595212559
     },
     "face": {
       "mae_30_vs_15": 0.0,
       "mae_30_vs_10": 0.0,
-      "pearson_30_vs_15": 1.0
+      "pearson_30_vs_15": 1.0,
+      "pearson_30_vs_10": 1.0
     },
     "marvar": {
       "mae_30_vs_15": 2.029433032645072e-05,
       "mae_30_vs_10": 3.371606577781485e-05,
-      "pearson_30_vs_15": 0.9981517997625228
+      "pearson_30_vs_15": 0.9981517997625228,
+      "pearson_30_vs_10": 0.992305855500981
     }
   }
 }

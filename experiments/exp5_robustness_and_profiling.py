@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 import time
+from types import SimpleNamespace
 
 import cv2
 from fastapi.testclient import TestClient
@@ -15,8 +16,10 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import main as app_main  # noqa: E402
+from backend import auth_deps  # noqa: E402
+from backend.auth_deps import derive_pseudonym_id  # noqa: E402
 from backend.main import app  # noqa: E402
-from backend.models import MonitoringLog  # noqa: E402
 from backend.routes import logs as logs_route  # noqa: E402
 from common import (  # noqa: E402
     DATA_DIR,
@@ -30,7 +33,14 @@ from common import (  # noqa: E402
 )
 from computer_vision.behavior_analysis.temporal_fusion import TemporalBehaviorScorer  # noqa: E402
 from computer_vision.core.calibration import BaselineProfile, SessionCalibrator  # noqa: E402
-from computer_vision.core.geometry import extract_landmark_metrics  # noqa: E402
+from computer_vision.core.geometry import (  # noqa: E402
+    CANONICAL_FACE_3D,
+    HEAD_POSE_IDS,
+    _camera_matrix,
+    estimate_head_pose,
+    extract_landmark_metrics,
+    legacy_head_pose_angles,
+)
 from computer_vision.core.pipeline import ProctorPipeline  # noqa: E402
 from computer_vision.core.temporal_features import FEATURE_NAMES, TemporalWindowExtractor  # noqa: E402
 
@@ -255,21 +265,56 @@ def run_systems_profiling(samples: list[tuple[np.ndarray, tuple[float, float, fl
         fd.close()
         fm.close()
 
-    # End-to-end headless ProctorPipeline throughput
+    # End-to-end headless ProctorPipeline throughput (CV loop with cached/no blocking YOLO)
     pipe = ProctorPipeline(model_path=str(model_path) if model_path.exists() else None, static_image_mode=False)
     e2e_ms = []
+    last_res = None
     try:
         for i, img in enumerate(imgs):
             res = pipe.process_frame(img, timestamp=i * 0.0333, compute_drivers=(i % 10 == 0))
             e2e_ms.append(res.latency_ms)
+            last_res = res
     finally:
         pipe.close()
 
-    # Simulated Backend FastAPI pagination throughput (3,500 rows, 35 concurrent clients)
+    # Real concurrent dual-thread throughput (main CV loop + live AsyncPhoneDetector executing YOLOv8n @ 320px)
+    pipe_conc = ProctorPipeline(model_path=str(model_path) if model_path.exists() else None, static_image_mode=False)
+    async_det = app_main.AsyncPhoneDetector(str(yolo_path))
+    conc_ms = []
+    try:
+        for i, img in enumerate(imgs):
+            t0 = time.perf_counter()
+            async_det.submit_frame(img)
+            p_flag, p_boxes = async_det.get_latest()
+            pipe_conc.process_frame(
+                img,
+                timestamp=i * 0.0333,
+                phone_detected=p_flag,
+                phone_boxes=p_boxes,
+                compute_drivers=(i % 10 == 0),
+            )
+            conc_ms.append((time.perf_counter() - t0) * 1000.0)
+    finally:
+        async_det.stop()
+        pipe_conc.close()
+
+    # Synchronous single-thread baseline (ProctorPipeline + blocking inline YOLOv8n @ 320px per frame)
+    pipe_sync = ProctorPipeline(model_path=str(model_path) if model_path.exists() else None, static_image_mode=False)
+    sync_ms = []
+    try:
+        for i, img in enumerate(imgs[:40]):
+            t0 = time.perf_counter()
+            yolo(img, verbose=False, conf=0.40, imgsz=320)
+            pipe_sync.process_frame(img, timestamp=i * 0.0333, compute_drivers=(i % 10 == 0))
+            sync_ms.append((time.perf_counter() - t0) * 1000.0)
+    finally:
+        pipe_sync.close()
+
+    # Simulated Backend FastAPI pagination throughput (3,500 pseudonymous rows, 35 concurrent clients + Auth/RBAC)
     sim_rows = [
         {
-            "student_id": f"s{i % 35}@exam.edu",
-            "student_name": f"Student {i % 35}",
+            "student_id": derive_pseudonym_id(f"uid-{i % 35}"),
+            "student_name": None,
             "attention_score": 82,
             "suspicious_score": 18,
             "phone_detected": False,
@@ -311,48 +356,63 @@ def run_systems_profiling(samples: list[tuple[np.ndarray, tuple[float, float, fl
             rows = [r for r in sim_rows if r["student_id"] == self._sid] if self._sid else sim_rows
             return SimExec(rows[self._r0 : self._r1 + 1])
 
-    class SimSupa:
-        def table(self, _name): return SimQuery()
+    class SimAuth:
+        def get_user(self, jwt=None):
+            if jwt != "prof-teacher-token":
+                raise ValueError("Invalid token")
+            return SimpleNamespace(
+                user=SimpleNamespace(
+                    id="uid-teacher-prof",
+                    email="teacher@exam.edu",
+                    app_metadata={"role": "teacher"},
+                    user_metadata={"role": "teacher"},
+                )
+            )
 
-    orig_supa = logs_route.supabase
-    logs_route.supabase = SimSupa()
+    class SimSupa:
+        def __init__(self):
+            self.auth = SimAuth()
+
+        def table(self, _name):
+            return SimQuery()
+
+    orig_logs_supa = logs_route.supabase
+    orig_auth_supa = auth_deps.supabase
+    sim_supa = SimSupa()
+    logs_route.supabase = sim_supa
+    auth_deps.supabase = sim_supa
     client = TestClient(app)
+    teacher_headers = {"Authorization": "Bearer prof-teacher-token"}
+
+    assert client.get("/api/logs").status_code == 401
 
     def _hit_student(sid: int) -> float:
         t0 = time.perf_counter()
-        client.get(f"/api/logs/s{sid}@exam.edu")
+        resp = client.get(f"/api/logs/{derive_pseudonym_id(f'uid-{sid}')}", headers=teacher_headers)
+        assert resp.status_code == 200
         return (time.perf_counter() - t0) * 1000.0
 
     t0_pag = time.perf_counter()
-    all_logs_resp = client.get("/api/logs")
+    all_logs_resp = client.get("/api/logs", headers=teacher_headers)
     full_pag_ms = (time.perf_counter() - t0_pag) * 1000.0
+    assert all_logs_resp.status_code == 200
     assert len(all_logs_resp.json()["logs"]) == 3500
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         client_lat = list(ex.map(_hit_student, range(35)))
-    logs_route.supabase = orig_supa
+    logs_route.supabase = orig_logs_supa
+    auth_deps.supabase = orig_auth_supa
 
     sample_payload = json.dumps(
-        MonitoringLog(
-            student_id="s1@exam.edu",
-            student_name="Student 1",
-            attention_score=88,
-            suspicious_score=12,
-            phone_detected=False,
-            talking=False,
-            eyes_closed=False,
-            looking_forward=True,
-            face_count=1,
-            multiple_faces=False,
-            face_present=True,
-            calibration_ready=True,
-            risk_drivers=["off_axis_ratio"],
+        app_main.build_telemetry_payload(
+            subject_id=derive_pseudonym_id("uid-1"),
+            res=last_res,
             fps=30.0,
-            head_yaw=4.2,
-            head_pitch=-2.1,
-            perclos=0.05,
-        ).model_dump()
+        )
     ).encode("utf-8")
+
+    mean_yolo_ms = float(np.mean(t_yolo))
+    yolo_poll_hz = float(1000.0 / (mean_yolo_ms + 60.0))
 
     stage_rows = [
         ("MediaPipe FaceDetection", np.mean(t_fd), np.std(t_fd), np.percentile(t_fd, 95)),
@@ -362,8 +422,10 @@ def run_systems_profiling(samples: list[tuple[np.ndarray, tuple[float, float, fl
         ("Fusion Scorer (LogReg Inference)", np.mean(t_score_noshap), np.std(t_score_noshap), np.percentile(t_score_noshap, 95)),
         ("Fusion Scorer (+ Linear SHAP)", np.mean(t_score_shap), np.std(t_score_shap), np.percentile(t_score_shap, 95)),
         ("Fusion Scorer (+ LGBM TreeSHAP)", np.mean(t_score_lgbm_shap), np.std(t_score_lgbm_shap), np.percentile(t_score_lgbm_shap, 95)),
-        ("End-to-End Main CV Loop", np.mean(e2e_ms), np.std(e2e_ms), np.percentile(e2e_ms, 95)),
-        ("YOLOv8n @ 320px (Async Worker)", np.mean(t_yolo), np.std(t_yolo), np.percentile(t_yolo, 95)),
+        ("End-to-End Main CV Loop (No Inline YOLO)", np.mean(e2e_ms), np.std(e2e_ms), np.percentile(e2e_ms, 95)),
+        ("Concurrent Main CV + Live Async YOLO", np.mean(conc_ms), np.std(conc_ms), np.percentile(conc_ms, 95)),
+        ("Synchronous Main CV + Inline YOLO", np.mean(sync_ms), np.std(sync_ms), np.percentile(sync_ms, 95)),
+        ("YOLOv8n @ 320px (Worker Infer.)", mean_yolo_ms, np.std(t_yolo), np.percentile(t_yolo, 95)),
     ]
     prof_df = pd.DataFrame(
         [
@@ -386,7 +448,10 @@ def run_systems_profiling(samples: list[tuple[np.ndarray, tuple[float, float, fl
 
     meta = {
         "effective_main_thread_fps": float(1000.0 / max(1e-6, np.mean(e2e_ms))),
-        "yolo_async_fps": float(1000.0 / max(1e-6, np.mean(t_yolo))),
+        "concurrent_dual_thread_fps": float(1000.0 / max(1e-6, np.mean(conc_ms))),
+        "synchronous_inline_yolo_fps": float(1000.0 / max(1e-6, np.mean(sync_ms))),
+        "yolo_infer_mean_ms": mean_yolo_ms,
+        "yolo_effective_poll_hz_with_60ms_sleep": yolo_poll_hz,
         "peak_rss_mb": float(get_peak_rss_mb()),
         "yolov8n_size_mb": float(yolo_path.stat().st_size / (1024 * 1024)),
         "logreg_model_size_kb": float(model_path.stat().st_size / 1024.0) if model_path.exists() else 0.0,
@@ -399,6 +464,134 @@ def run_systems_profiling(samples: list[tuple[np.ndarray, tuple[float, float, fl
     }
     save_json(meta, RESULTS_DIR / "exp5_profiling_summary.json")
     return prof_df, meta
+
+
+def run_published_headpose_comparison(
+    samples: list[tuple[np.ndarray, tuple[float, float, float]]],
+) -> pd.DataFrame:
+    """Compare Canonical 3D SQPNP against published PnP solvers and 6DRepNet on stratified BIWI frames."""
+    from huggingface_hub import hf_hub_download
+    import mediapipe as mp
+    from sixdrepnet import SixDRepNet
+
+    weights_path = hf_hub_download("Cantina/head-pose-estimation", "6DRepNet_300W_LP_AFLW2000.pth")
+    model_6d = SixDRepNet(gpu_id=-1, dict_path=weights_path)
+    fd = mp.solutions.face_detection.FaceDetection(model_selection=0, min_detection_confidence=0.5)
+    fm = mp.solutions.face_mesh.FaceMesh(static_image_mode=True, max_num_faces=1, refine_landmarks=True)
+
+    def _solve_pnp(lm, w: int, h: int, flag: int):
+        pts_2d = np.array([[lm[i].x * w, lm[i].y * h] for i in HEAD_POSE_IDS], dtype=np.float64)
+        cam = _camera_matrix(w, h)
+        dist = np.zeros((4, 1), dtype=np.float64)
+        t0 = time.perf_counter()
+        ok, rvec, tvec = cv2.solvePnP(CANONICAL_FACE_3D, pts_2d, cam, dist, flags=flag)
+        dt = (time.perf_counter() - t0) * 1000.0
+        if not ok or float(tvec[2, 0]) <= 0.0:
+            return None, dt
+        rmat, _ = cv2.Rodrigues(rvec)
+        _, _, _, _, _, _, ang = cv2.decomposeProjectionMatrix(np.hstack((rmat, tvec)))
+        return tuple(float(a) for a in ang.flatten()), dt
+
+    # Warm up 6DRepNet
+    _ = model_6d.predict(samples[0][0][100:324, 200:424])
+
+    records = {"iterative": [], "epnp": [], "sqpnp_all": [], "sqpnp_env": [], "sixdrepnet": []}
+    timings = {"iterative": [], "epnp": [], "sqpnp_all": [], "sqpnp_env": [], "sixdrepnet": []}
+    n_mesh_ok = 0
+    n_fd_ok = 0
+
+    try:
+        for img, (gp, gy, gr) in samples:
+            h, w = img.shape[:2]
+            rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+            dres = fd.process(rgb)
+            if dres.detections:
+                n_fd_ok += 1
+                bb = dres.detections[0].location_data.relative_bounding_box
+                x1 = max(0, int((bb.xmin - 0.15 * bb.width) * w))
+                y1 = max(0, int((bb.ymin - 0.15 * bb.height) * h))
+                x2 = min(w, int((bb.xmin + 1.15 * bb.width) * w))
+                y2 = min(h, int((bb.ymin + 1.15 * bb.height) * h))
+                crop = img[y1:y2, x1:x2]
+                if crop.size > 0:
+                    t0 = time.perf_counter()
+                    p6, y6, r6 = model_6d.predict(crop)
+                    dt_6d = (time.perf_counter() - t0) * 1000.0
+                    timings["sixdrepnet"].append(dt_6d)
+                    records["sixdrepnet"].append((gp, gy, gr, float(p6[0]), float(y6[0]), float(r6[0])))
+
+            mres = fm.process(rgb)
+            if not mres.multi_face_landmarks:
+                continue
+            lm = mres.multi_face_landmarks[0].landmark
+            t0 = time.perf_counter()
+            p_sq = estimate_head_pose(lm, w, h)
+            dt_sq = (time.perf_counter() - t0) * 1000.0
+            if not p_sq.valid:
+                continue
+            n_mesh_ok += 1
+            records["sqpnp_all"].append((gp, gy, gr, p_sq.pitch, p_sq.yaw, p_sq.roll))
+            timings["sqpnp_all"].append(dt_sq)
+            if p_sq.within_envelope:
+                records["sqpnp_env"].append((gp, gy, gr, p_sq.pitch, p_sq.yaw, p_sq.roll))
+                timings["sqpnp_env"].append(dt_sq)
+
+            p_ep, dt_ep = _solve_pnp(lm, w, h, cv2.SOLVEPNP_EPNP)
+            if p_ep is not None:
+                records["epnp"].append((gp, gy, gr, *p_ep))
+                timings["epnp"].append(dt_ep)
+
+            p_it, dt_it = _solve_pnp(lm, w, h, cv2.SOLVEPNP_ITERATIVE)
+            if p_it is not None:
+                records["iterative"].append((gp, gy, gr, *p_it))
+                timings["iterative"].append(dt_it)
+    finally:
+        fd.close()
+        fm.close()
+
+    rows = []
+    specs = [
+        ("SOLVEPNP_ITERATIVE (DLT+LM)", "iterative", n_mesh_ok),
+        ("SOLVEPNP_EPNP (Lepetit et al., 2009)", "epnp", n_mesh_ok),
+        ("Canonical 3D SQPNP (All Valid)", "sqpnp_all", n_mesh_ok),
+        ("Canonical 3D SQPNP (Envelope Gate)", "sqpnp_env", n_mesh_ok),
+        ("6DRepNet (Hempel et al., 2022)", "sixdrepnet", n_fd_ok),
+    ]
+    for label, key, denom in specs:
+        arr = np.asarray(records[key], dtype=np.float64)
+        gp, gy, gr, ep, ey, er = [arr[:, i] for i in range(6)]
+        # Align coordinate sign convention against BIWI decomposeProjectionMatrix
+        if np.corrcoef(gp, ep)[0, 1] < 0:
+            ep = -ep
+        if np.corrcoef(gy, ey)[0, 1] < 0:
+            ey = -ey
+        if np.corrcoef(gr, er)[0, 1] < 0:
+            er = -er
+        mp_err = float(np.abs(ep - gp).mean())
+        my_err = float(np.abs(ey - gy).mean())
+        mr_err = float(np.abs(er - gr).mean())
+        rows.append(
+            {
+                "Method": label,
+                "Valid Frames": f"{len(arr)} / {len(samples)} ({100.0 * len(arr) / len(samples):.1f}%)",
+                "Pitch MAE": f"{mp_err:.2f}",
+                "Yaw MAE": f"{my_err:.2f}",
+                "Roll MAE": f"{mr_err:.2f}",
+                "2-Axis MAE": f"{0.5 * (mp_err + my_err):.2f}",
+                "3-Axis MAE": f"{(mp_err + my_err + mr_err) / 3.0:.2f}",
+                "CPU Time (ms)": f"{np.mean(timings[key]):.2f}",
+            }
+        )
+
+    hp_df = pd.DataFrame(rows)
+    hp_df.to_csv(RESULTS_DIR / "table8_headpose_published_baselines.csv", index=False)
+    export_latex_table(
+        hp_df,
+        RESULTS_DIR / "table8_headpose_published_baselines.tex",
+        caption="Head-pose accuracy and CPU latency comparison against published geometric and deep baselines across 240 stratified BIWI frames.",
+        label="tab:headpose_baselines",
+    )
+    return hp_df
 
 
 def _obs_from(ts, face_present, ear, mar, pose, gaze):
@@ -433,10 +626,13 @@ def main() -> None:
     samples = _sample_biwi_frames(max_per_seq=10)
     pert_df = run_perturbation_benchmark(samples)
     prof_df, meta = run_systems_profiling(samples)
+    hp_df = run_published_headpose_comparison(samples)
     print("\n=== EXP-05A PERTURBATION ROBUSTNESS ===")
     print(pert_df.to_string(index=False))
     print("\n=== EXP-05B CPU SYSTEMS PROFILING ===")
     print(prof_df.to_string(index=False))
+    print("\n=== EXP-05C PUBLISHED HEAD-POSE BASELINES ===")
+    print(hp_df.to_string(index=False))
     print("\nMETA:", meta)
 
 

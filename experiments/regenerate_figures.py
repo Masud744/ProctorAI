@@ -62,9 +62,9 @@ def build_fig1_biwi() -> None:
     ax2 = axes[1]
     groups = ["Pitch MAE", "Yaw MAE", "2-Axis Mean"]
     est_specs = [
-        ("Legacy PnP", ["leg_pitch", "leg_yaw", "leg_py_mae"], SAND_ACCENT),
-        ("Canonical 3D", ["env_pitch", "env_yaw", "env_py_mae"], SLATE_DARK),
-        ("Canonical + Offset", ["cal_pitch", "cal_yaw", "cal_py_mae"], SAGE_DARK),
+        ("Legacy PnP (12.2k)", ["leg_pitch", "leg_yaw", "leg_py_mae"], SAND_ACCENT),
+        ("Canonical 3D (12.2k)", ["raw_pitch", "raw_yaw", "raw_py_mae"], SLATE_DARK),
+        ("Canonical + Offset (Env.)", ["cal_pitch", "cal_yaw", "cal_py_mae"], SAGE_DARK),
     ]
     x = np.arange(len(groups))
     w = 0.25

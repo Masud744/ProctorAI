@@ -814,18 +814,37 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
     )
 
     wilc_stat, wilc_p = stats.wilcoxon(subj_s0_aucs, subj_s4_aucs) if len(subj_s0_aucs) >= 6 else (0.0, 1.0)
-    # Paired McNemar on OOF clips & Official Test clips (S0 vs S4c Balanced LogReg at 0.5 threshold)
-    def _mcnemar(yt, pa, pb):
+
+    # Subject-cluster bootstrap (1,000 resamples) for threshold-free AUROC & AUPRC deltas (S4c/S4d vs S0)
+    rng_boot = np.random.default_rng(42)
+    unique_subjs = np.unique(groups)
+    subj_to_idx = {sid: np.where(groups == sid)[0] for sid in unique_subjs}
+    p_s4d_oof = oof_store["LogisticRegression (Calibrated Prior)"]
+    d_auc_s4c, d_ap_s4c, d_ap_s4d = [], [], []
+    for _ in range(1000):
+        sampled = rng_boot.choice(unique_subjs, size=len(unique_subjs), replace=True)
+        b_idx = np.concatenate([subj_to_idx[sid] for sid in sampled])
+        yb = y[b_idx]
+        if len(np.unique(yb)) < 2:
+            continue
+        auc_0 = float(roc_auc_score(yb, s0_all[b_idx]))
+        ap_0 = float(average_precision_score(yb, s0_all[b_idx]))
+        d_auc_s4c.append(float(roc_auc_score(yb, s4_all[b_idx])) - auc_0)
+        d_ap_s4c.append(float(average_precision_score(yb, s4_all[b_idx])) - ap_0)
+        d_ap_s4d.append(float(average_precision_score(yb, p_s4d_oof[b_idx])) - ap_0)
+
+    # Note: S0 never crosses >=0.5, so McNemar counts mainly contrast S4c positive alerts against S0 all-negative accuracy.
+    def _mcnemar_counts(yt, pa, pb):
         ca = (pa >= 0.5).astype(int) == yt
         cb = (pb >= 0.5).astype(int) == yt
         b = int(np.sum(ca & ~cb))
         c = int(np.sum(~ca & cb))
         if b + c == 0:
-            return 1.0
-        return float(stats.chi2.sf(((abs(b - c) - 1.0) ** 2) / (b + c), df=1))
+            return b, c, 1.0
+        return b, c, float(stats.chi2.sf(((abs(b - c) - 1.0) ** 2) / (b + c), df=1))
 
-    mcnemar_oof_p = _mcnemar(y, s0_all, s4_all)
-    mcnemar_test_p = _mcnemar(y[te_mask], df.loc[te_mask, "s0_legacy_risk"].to_numpy(), test_store["LogisticRegression"])
+    mc_oof_b, mc_oof_c, mcnemar_oof_p = _mcnemar_counts(y, s0_all, s4_all)
+    mc_te_b, mc_te_c, mcnemar_test_p = _mcnemar_counts(y[te_mask], df.loc[te_mask, "s0_legacy_risk"].to_numpy(), test_store["LogisticRegression"])
 
     # Uncalibrated vs calibrated LogReg & secondary Boredom sensitivity checks
     uncal_oof = np.zeros(len(y), dtype=np.float64)
@@ -858,6 +877,9 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
     joblib.dump({"model": final_logreg, "feature_names": FEATURE_NAMES, "background": logreg_bg}, logreg_path)
 
     prod_scorer = TemporalBehaviorScorer(model_path=logreg_path)
+    te_records = df.loc[te_mask, feat_cols].to_dict(orient="records")
+    te_guarded = [prod_scorer.score(rec, include_drivers=False).risk_probability for rec in te_records]
+    guarded_test_metrics = _metrics(y[te_mask], np.asarray(te_guarded, dtype=np.float64))
     explainer_lin = shap.LinearExplainer(final_logreg.named_steps["clf"], logreg_bg)
     x_te_scaled = final_logreg.named_steps["scaler"].transform(X_cal[te_mask])
     lin_shap = np.asarray(explainer_lin.shap_values(x_te_scaled))
@@ -913,10 +935,12 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
             diff_15 = np.abs(fps_df[f"{col}_30"] - fps_df[f"{col}_15"])
             diff_10 = np.abs(fps_df[f"{col}_30"] - fps_df[f"{col}_10"])
             r_15 = float(np.corrcoef(fps_df[f"{col}_30"], fps_df[f"{col}_15"])[0, 1]) if fps_df[f"{col}_30"].std() > 1e-8 else 1.0
+            r_10 = float(np.corrcoef(fps_df[f"{col}_30"], fps_df[f"{col}_10"])[0, 1]) if fps_df[f"{col}_30"].std() > 1e-8 else 1.0
             fps_summary[col] = {
                 "mae_30_vs_15": float(diff_15.mean()),
                 "mae_30_vs_10": float(diff_10.mean()),
                 "pearson_30_vs_15": r_15,
+                "pearson_30_vs_10": r_10,
             }
 
     meta = {
@@ -928,12 +952,25 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
         "official_test_subjects": int(df.loc[te_mask, "subject_id"].nunique()),
         "dual_class_subjects_wilcoxon_n": int(len(subj_s0_aucs)),
         "wilcoxon_s0_vs_s4b_subject_auc_p": float(wilc_p),
+        "bootstrap_s4c_vs_s0_auroc_diff_mean": float(np.mean(d_auc_s4c)),
+        "bootstrap_s4c_vs_s0_auroc_diff_ci95": [float(np.quantile(d_auc_s4c, 0.025)), float(np.quantile(d_auc_s4c, 0.975))],
+        "bootstrap_s4c_vs_s0_auprc_diff_mean": float(np.mean(d_ap_s4c)),
+        "bootstrap_s4c_vs_s0_auprc_diff_ci95": [float(np.quantile(d_ap_s4c, 0.025)), float(np.quantile(d_ap_s4c, 0.975))],
+        "bootstrap_s4d_vs_s0_auprc_diff_mean": float(np.mean(d_ap_s4d)),
+        "bootstrap_s4d_vs_s0_auprc_diff_ci95": [float(np.quantile(d_ap_s4d, 0.025)), float(np.quantile(d_ap_s4d, 0.975))],
+        "mcnemar_oof_s0_right_s4c_wrong": mc_oof_b,
+        "mcnemar_oof_s0_wrong_s4c_right": mc_oof_c,
         "mcnemar_s0_vs_s4b_oof_p": float(mcnemar_oof_p),
+        "mcnemar_test_s0_right_s4c_wrong": mc_te_b,
+        "mcnemar_test_s0_wrong_s4c_right": mc_te_c,
         "mcnemar_s0_vs_s4b_test_p": float(mcnemar_test_p),
         "uncal_logreg_cv_auc": float(roc_auc_score(y, uncal_oof)),
         "uncal_logreg_test_auc": uncal_test_auc,
         "secondary_disengaged_or_bored_cv_auc": float(roc_auc_score(y_sec, sec_oof)),
         "saved_model_mode": prod_scorer.mode,
+        "guarded_test_auroc": float(guarded_test_metrics["auroc"]),
+        "guarded_test_auprc": float(guarded_test_metrics["auprc"]),
+        "guarded_test_brier": float(guarded_test_metrics["brier"]),
         "fps_invariance": fps_summary,
     }
     save_json(meta, RESULTS_DIR / "exp4_daisee_summary.json")

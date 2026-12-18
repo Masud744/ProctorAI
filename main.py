@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 import threading
@@ -24,8 +25,20 @@ MODEL_BUNDLE_PATH = os.path.join(
 )
 
 
+def anonymize_subject_id(raw_id: str) -> str:
+    """Derive a non-PII client-side subject identifier from the account UUID."""
+    digest = hashlib.sha256(raw_id.encode("utf-8")).hexdigest()
+    return f"stu_{digest[:12]}"
+
+
 def get_student_credentials():
-    result = {"email": None, "name": None, "camera_source": 0, "success": False}
+    result = {
+        "subject_id": None,
+        "name": None,
+        "access_token": None,
+        "camera_source": 0,
+        "success": False,
+    }
 
     root = tk.Tk()
     root.title("ProctorAI — Login")
@@ -60,7 +73,7 @@ def get_student_credentials():
 
     tk.Label(root, text="CAMERA SOURCE (0 for Webcam or IP URL)", fg="#888888", bg="#0a0a0f",
              font=("Arial", 8)).pack(anchor="w", padx=40)
-    camera_var = tk.StringVar(value="http://172.16.115.203:8080/video")
+    camera_var = tk.StringVar(value="0")
     camera_entry = tk.Entry(root, textvariable=camera_var,
                             bg="#12121a", fg="white", insertbackground="white",
                             relief="flat", font=("Arial", 10), width=30)
@@ -92,12 +105,16 @@ def get_student_credentials():
             except Exception:
                 data = {}
             if res.ok and "user" in data:
-                role = data["user"].get("user_metadata", {}).get("role", "student")
+                user_obj = data["user"]
+                meta = user_obj.get("user_metadata") or {}
+                role = (user_obj.get("app_metadata") or {}).get("role") or meta.get("role", "student")
                 if role != "student":
                     msg_label.config(text="Only students can use this app", fg="#f87171")
                     return
-                result["email"] = email
-                result["name"] = data["user"].get("user_metadata", {}).get("full_name", email)
+                raw_uid = str(user_obj.get("id") or email)
+                result["subject_id"] = anonymize_subject_id(raw_uid)
+                result["name"] = meta.get("full_name", "Student")
+                result["access_token"] = data.get("access_token")
                 result["camera_source"] = camera
                 result["success"] = True
                 root.destroy()
@@ -312,11 +329,15 @@ def draw_panel(frame, student_name: str, res: FrameResult, fps: float) -> None:
         cv2.putText(frame, f"Top: {top_name[:22]}", (12, y + 32), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (180, 180, 180), 1)
 
 
-def send_log(student_id: str, student_name: str, res: FrameResult, fps: float) -> None:
+def build_telemetry_payload(
+    subject_id: str,
+    res: FrameResult,
+    fps: float,
+) -> dict:
+    """Serialize compacted behavioral telemetry with zero PII (no email or real name)."""
     obs = res.observation
-    payload = {
-        "student_id": student_id,
-        "student_name": student_name,
+    return {
+        "student_id": subject_id,
         "attention_score": res.assessment.attention_score,
         "suspicious_score": res.assessment.suspicious_score,
         "phone_detected": bool(obs.phone_detected),
@@ -333,11 +354,21 @@ def send_log(student_id: str, student_name: str, res: FrameResult, fps: float) -
         "head_pitch": round(obs.pitch, 2),
         "perclos": round(res.features.get("perclos", 0.0), 4),
     }
+
+
+def send_log(
+    subject_id: str,
+    res: FrameResult,
+    fps: float,
+    access_token: str | None = None,
+) -> None:
+    payload = build_telemetry_payload(subject_id, res, fps)
+    headers = {"Authorization": f"Bearer {access_token}"} if access_token else {}
     try:
-        requests.post(f"{API_URL}/log", json=payload, timeout=3)
+        requests.post(f"{API_URL}/log", json=payload, headers=headers, timeout=3)
     except Exception:
         try:
-            requests.post(f"{FALLBACK_API_URL}/log", json=payload, timeout=5)
+            requests.post(f"{FALLBACK_API_URL}/log", json=payload, headers=headers, timeout=5)
         except Exception:
             pass
 
@@ -347,8 +378,9 @@ def run_app() -> None:
     if not creds["success"]:
         return
 
-    student_id = creds["email"]
+    subject_id = creds["subject_id"]
     student_name = creds["name"]
+    access_token = creds.get("access_token")
     camera_source = creds.get("camera_source", 0)
     if isinstance(camera_source, str) and camera_source.isdigit():
         camera_source = int(camera_source)
@@ -410,7 +442,7 @@ def run_app() -> None:
             if time.time() - last_log_time >= 5.0:
                 threading.Thread(
                     target=send_log,
-                    args=(student_id, student_name, res, fps_ema),
+                    args=(subject_id, res, fps_ema, access_token),
                     daemon=True,
                 ).start()
                 last_log_time = time.time()

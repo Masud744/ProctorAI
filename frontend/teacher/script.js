@@ -2,9 +2,32 @@ let currentFilter = null;
 let attChart, suspChart, behavChart;
 
 const user = JSON.parse(localStorage.getItem('user') || 'null');
-if (!user) window.location.href = '../index.html';
+const token = localStorage.getItem('token');
+if (!user || !token) window.location.href = '../index.html';
 document.getElementById('welcomeText').textContent =
   user?.user_metadata?.full_name || user?.email || '';
+
+function authHeaders() {
+  return { 'Authorization': `Bearer ${token}` };
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[ch]));
+}
+
+function handleUnauthorized(res) {
+  if (res.status === 401 || res.status === 403) {
+    logout();
+    return true;
+  }
+  return false;
+}
 
 function logout() {
   localStorage.clear();
@@ -127,7 +150,9 @@ let searchQuery = '';
 
 async function loadStudents() {
   try {
-    const res  = await fetch(`${API}/students`);
+    const res = await fetch(`${API}/students`, { headers: authHeaders() });
+    if (handleUnauthorized(res)) return;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     allStudentsList = data.students || [];
 
@@ -264,17 +289,17 @@ function updateUI(logs) {
     : highSusp.map(l => `
         <div class="alert-item">
           <div class="alert-info">
-            <div>${l.student_name || l.student_id}</div>
+            <div>${escapeHtml(l.student_name || l.student_id)}</div>
             <div class="alert-time">${new Date(l.created_at).toLocaleString()}</div>
           </div>
-          <div class="alert-score">${l.suspicious_score}</div>
+          <div class="alert-score">${Number(l.suspicious_score)}</div>
         </div>`).join('');
 
   // Table
   document.getElementById('logsBody').innerHTML = logs.slice(0, 50).map(l => `
     <tr>
       <td style="color:#666">${new Date(l.created_at).toLocaleString()}</td>
-      <td>${l.student_name || l.student_id}</td>
+      <td>${escapeHtml(l.student_name || l.student_id)}</td>
       <td><span class="badge ${l.attention_score >= 70 ? 'success' : l.attention_score >= 40 ? 'warning' : 'danger'}">${l.attention_score}</span></td>
       <td><span class="badge ${l.suspicious_score >= 50 ? 'danger' : 'success'}">${l.suspicious_score}</span></td>
       <td><span class="dot ${l.phone_detected ? 'red' : 'green'}"></span>${l.phone_detected ? 'Yes' : 'No'}</td>
@@ -294,7 +319,9 @@ async function loadData() {
       ? `${API}/logs/${encodeURIComponent(currentFilter)}`
       : `${API}/logs`;
 
-    const res  = await fetch(url);
+    const res = await fetch(url, { headers: authHeaders() });
+    if (handleUnauthorized(res)) return;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     allLogsCache = data.logs || [];
 

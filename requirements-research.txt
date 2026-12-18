@@ -9,6 +9,7 @@ shap>=0.46.0
 joblib>=1.4.0
 torch>=2.5.0
 ultralytics>=8.3.0
+sixdrepnet>=0.1.6
 opencv-python>=4.10.0
 mediapipe==0.10.14
 matplotlib>=3.9.0

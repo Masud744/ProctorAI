@@ -10,7 +10,6 @@ class SignupRequest(BaseModel):
     email: str
     password: str
     full_name: str
-    role: str = "student"
     student_id: Optional[str] = None
 
 
@@ -26,13 +25,14 @@ class ForgotPasswordRequest(BaseModel):
 @router.post("/signup")
 def signup(data: SignupRequest):
     try:
+        # Never trust caller-supplied roles; teacher accounts must be provisioned server-side.
         response = supabase.auth.sign_up({
             "email": data.email,
             "password": data.password,
             "options": {
                 "data": {
                     "full_name":  data.full_name,
-                    "role":       data.role,
+                    "role":       "student",
                     "student_id": data.student_id
                 }
             }

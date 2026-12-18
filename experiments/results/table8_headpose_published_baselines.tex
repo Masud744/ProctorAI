@@ -1,0 +1,15 @@
+\begin{table}[t!]
+\caption{Head-pose accuracy and CPU latency comparison against published geometric and deep baselines across 240 stratified BIWI frames.}
+\label{tab:headpose_baselines}
+\begin{tabular}{lccccccc}
+\toprule
+Method & Valid Frames & Pitch MAE & Yaw MAE & Roll MAE & 2-Axis MAE & 3-Axis MAE & CPU Time (ms) \\
+\midrule
+SOLVEPNP\_ITERATIVE (DLT+LM) & 133 / 240 (55.4\%) & 8.08 & 14.37 & 2.70 & 11.22 & 8.38 & 0.35 \\
+SOLVEPNP\_EPNP (Lepetit et al., 2009) & 189 / 240 (78.8\%) & 9.88 & 15.22 & 4.26 & 12.55 & 9.79 & 0.06 \\
+Canonical 3D SQPNP (All Valid) & 189 / 240 (78.8\%) & 7.92 & 13.48 & 3.99 & 10.70 & 8.46 & 0.39 \\
+Canonical 3D SQPNP (Envelope Gate) & 147 / 240 (61.2\%) & 7.32 & 14.21 & 2.75 & 10.76 & 8.09 & 0.39 \\
+6DRepNet (Hempel et al., 2022) & 215 / 240 (89.6\%) & 7.93 & 6.02 & 11.26 & 6.98 & 8.41 & 119.48 \\
+\bottomrule
+\end{tabular}
+\end{table}

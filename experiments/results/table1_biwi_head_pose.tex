@@ -5,7 +5,7 @@
 \toprule
 Estimator & Envelope Gate & Frames (Env \%) & Pitch MAE (deg) & Yaw MAE (deg) & Roll MAE (deg) & Mean MAE (deg) \\
 \midrule
-Legacy Pixel-Mixed solvePnP & NaN & 12160 (100.0\%) & 26.97 $\pm$ 5.23 & 31.33 $\pm$ 12.11 & NaN & 29.15 $\pm$ 7.88 (2-axis) \\
+Legacy Pixel-Mixed solvePnP & None & 12160 (100.0\%) & 26.97 $\pm$ 5.23 & 31.33 $\pm$ 12.11 & N/A & 29.15 $\pm$ 7.88 (2-axis) \\
 Canonical 3D SQPNP (All Valid) & Reproj only & 12160 (100.0\%) & 8.27 $\pm$ 2.68 & 14.15 $\pm$ 5.52 & 3.90 $\pm$ 1.73 & 8.78 $\pm$ 2.41 \\
 Canonical 3D SQPNP (Envelope) & |yaw|$\le$50, |pitch|$\le$40, |roll|$\le$30 & 9282 (76.3\%) & 7.77 $\pm$ 2.47 & 15.19 $\pm$ 5.80 & 2.98 $\pm$ 1.12 & 8.65 $\pm$ 2.55 \\
 Canonical 3D SQPNP + Session Offset & |yaw|$\le$50, |pitch|$\le$40, |roll|$\le$30 & 9282 (76.3\%) & 6.12 $\pm$ 1.95 & 16.90 $\pm$ 6.23 & 2.97 $\pm$ 1.20 & 8.67 $\pm$ 2.40 \\

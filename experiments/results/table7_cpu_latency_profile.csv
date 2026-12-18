@@ -1,10 +1,12 @@
 Pipeline Component,Mean (ms),SD (ms),P95 (ms)
-MediaPipe FaceDetection,4.00,1.20,5.76
-MediaPipe FaceMesh (Refined),6.18,2.20,10.75
-3D SQPNP + EAR/MAR/Gaze,0.34,0.23,0.69
-SessionCalibrator + Temporal,0.42,0.16,0.79
-Fusion Scorer (LogReg Inference),0.55,0.13,0.84
-Fusion Scorer (+ Linear SHAP),0.53,0.15,0.95
-Fusion Scorer (+ LGBM TreeSHAP),1.93,1.18,3.07
-End-to-End Main CV Loop,18.29,3.38,23.70
-YOLOv8n @ 320px (Async Worker),15.87,1.33,17.97
+MediaPipe FaceDetection,4.36,1.67,7.65
+MediaPipe FaceMesh (Refined),6.71,1.96,9.75
+3D SQPNP + EAR/MAR/Gaze,0.36,0.24,0.60
+SessionCalibrator + Temporal,0.44,0.20,0.70
+Fusion Scorer (LogReg Inference),0.65,0.23,1.19
+Fusion Scorer (+ Linear SHAP),0.59,0.24,0.84
+Fusion Scorer (+ LGBM TreeSHAP),3.30,2.21,7.86
+End-to-End Main CV Loop (No Inline YOLO),14.60,3.00,19.56
+Concurrent Main CV + Live Async YOLO,14.67,3.76,20.96
+Synchronous Main CV + Inline YOLO,56.98,22.70,85.82
+YOLOv8n @ 320px (Worker Infer.),44.42,39.53,59.06

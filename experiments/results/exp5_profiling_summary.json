@@ -1,13 +1,16 @@
 {
-  "effective_main_thread_fps": 54.670953488614025,
-  "yolo_async_fps": 63.01015303995183,
-  "peak_rss_mb": 1423.47265625,
+  "effective_main_thread_fps": 68.48623257475099,
+  "concurrent_dual_thread_fps": 68.17093583857194,
+  "synchronous_inline_yolo_fps": 17.549726268622198,
+  "yolo_infer_mean_ms": 44.424971100011135,
+  "yolo_effective_poll_hz_with_60ms_sleep": 9.576253548035632,
+  "peak_rss_mb": 1480.5,
   "yolov8n_size_mb": 6.246372222900391,
   "logreg_model_size_kb": 39.642578125,
   "lgbm_model_size_kb": 637.0849609375,
-  "telemetry_payload_bytes": 389,
-  "telemetry_kb_per_min_at_5s": 4.55859375,
-  "backend_3500_rows_full_pagination_ms": 86.28992999911134,
-  "backend_35_clients_student_query_mean_ms": 30.954263771699125,
-  "backend_35_clients_student_query_p95_ms": 41.63095350013464
+  "telemetry_payload_bytes": 353,
+  "telemetry_kb_per_min_at_5s": 4.13671875,
+  "backend_3500_rows_full_pagination_ms": 85.87682400047925,
+  "backend_35_clients_student_query_mean_ms": 34.181569685746844,
+  "backend_35_clients_student_query_p95_ms": 47.26677460002974
 }

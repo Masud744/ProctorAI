@@ -1,10 +1,14 @@
 let attChart, suspChart;
 
 const user = JSON.parse(localStorage.getItem('user') || 'null');
-if (!user) window.location.href = '../index.html';
+const token = localStorage.getItem('token');
+if (!user || !token) window.location.href = '../index.html';
 
 const userName = user?.user_metadata?.full_name || user?.email || 'Student';
-const studentId = user?.email || '';
+
+function authHeaders() {
+  return { 'Authorization': `Bearer ${token}` };
+}
 
 document.getElementById('welcomeText').textContent = userName;
 document.getElementById('welcomeName').textContent = `Welcome, ${userName}!`;
@@ -116,7 +120,12 @@ function generateTips(logs) {
 
 async function loadData() {
   try {
-    const res  = await fetch(`${API}/logs/${encodeURIComponent(studentId)}`);
+    const res = await fetch(`${API}/logs/me`, { headers: authHeaders() });
+    if (res.status === 401 || res.status === 403) {
+      logout();
+      return;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const logs = data.logs || [];
 

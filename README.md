@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/YOLOv8-Object Detection-FF6F00?style=flat-square&logoColor=white" alt="YOLO">
   <img src="https://img.shields.io/badge/scikit--learn-Temporal Fusion-F7931E?style=flat-square&logo=scikitlearn&logoColor=white" alt="scikit-learn">
   <img src="https://img.shields.io/badge/SHAP-Explainable AI-8A2BE2?style=flat-square&logoColor=white" alt="SHAP">
-  <img src="https://img.shields.io/badge/Pytest-18 Passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white" alt="Pytest">
+  <img src="https://img.shields.io/badge/Pytest-19 Passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white" alt="Pytest">
   <img src="https://img.shields.io/badge/Supabase-Database-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase">
   <img src="https://img.shields.io/badge/Chart.js-Analytics-FF6384?style=flat-square&logo=chartdotjs&logoColor=white" alt="Chartjs">
   <img src="https://img.shields.io/badge/HTML-Frontend-E34F26?style=flat-square&logo=html5&logoColor=white" alt="HTML">
@@ -69,16 +69,15 @@ The system was designed to solve a real problem: **how can a teacher monitor mul
 
 ProctorAI is verified through automated unit/integration tests and five reproducible public benchmarks under [experiments/](experiments/):
 
-- **Automated Test Suite (`tests/`):** `18` deterministic `pytest` checks covering canonical 3D `solvePnP` & iris gaze geometry, MAD session calibration, Δt-weighted FPS-invariant sliding windows, `TemporalBehaviorScorer`, and FastAPI `/log` + pagination routes.
-- **Operational Telemetry Deployment:** The deployed desktop-to-Supabase pipeline processed live sessions across `35+` examinees (`3,500+` anonymized records), validating continuous telemetry logging and dashboard analytics with zero raw webcam frames uploaded.
+- **Automated Test Suite (`tests/`):** `19` deterministic `pytest` checks covering canonical 3D `solvePnP` & iris gaze geometry, MAD session calibration, Δt-weighted FPS-invariant sliding windows, Noisy-OR guarded `TemporalBehaviorScorer` scenario alerts, FastAPI JWT/RBAC route protection, server-side student role lock, and zero-PII client telemetry payloads.
 
 | Benchmark / Module | Dataset / Scope | Key Verified Metric |
 | :--- | :--- | :--- |
-| **Canonical 3D `solvePnP` (`exp1`)** | BIWI Kinect (`20` subjects, `12,160` valid / `9,282` envelope frames) | `8.65° ± 2.55°` mean MAE (`6.12°` pitch w/ session offset) vs legacy `29.15° ± 7.88°` (`p = 3.81e-6`); false-forward at `>= 30°` reduced from `34.19%` to `0.15%` |
+| **Canonical 3D `solvePnP` (`exp1` & `exp5c`)** | BIWI Kinect (`20` subjects, `12,160` valid / `9,282` envelope frames; `240` baseline comparison frames) | `11.21° ± 3.34°` matched 2-axis (`8.78° ± 2.41°` 3-axis) vs legacy `29.15° ± 7.88°` (`W = 1.0, p = 3.81e-6`); `8.65° ± 2.55°` envelope 3-axis; false-forward at `>= 30°` cut `34.19% → 0.15%`; `0.39 ms` SQPNP vs `119.48 ms` `6DRepNet` (`8.09°` vs `8.41°` 3-axis) |
 | **Eye-Closure / Drowsiness (`exp2`)** | `23,116` images (`15,917` faces; `n = 128` stem-clean test) | `0.905–0.907` AUROC (LightGBM / RF) vs `0.783` fixed `EAR < 0.20` rule |
-| **Phone Detection (`exp3`)** | MS COCO `val2017` (`4,952` images; `59` foreground `>= 2%` phones) | `90.9%` precision, `0.06%` neg FPR at `320px` + `>= 2%` area filter in `17.0 ms` CPU (`1.75×` speedup vs `640px`) |
-| **Temporal Fusion (`exp4`)** | DAiSEE (`7,918` clips / `101` subjects; `1,638` official test) | Prior-calibrated LogReg: `0.783` test AUROC, `0.269` AUPRC, `0.044` Brier (`p = 3.43e-49` McNemar vs heuristic `S0`); `15/10` vs `30` FPS invariance `r >= 0.998` |
-| **CPU & Backend Profiling (`exp5`)** | Desktop CV loop + in-process `FastAPI TestClient` harness | Main loop `18.29 ms` (`~54.7 FPS`), async `YOLOv8n @ 320px` `15.87 ms`, Linear SHAP `0.53 ms`; `3,500`-row paginated read `86.3 ms` (`30.95 ms` mean per-student across `35` threads) |
+| **Phone Detection (`exp3`)** | MS COCO `val2017` (`4,952` images; `214` phone / `59` foreground `>= 2%` phones) | `90.9%` image precision, `14.0%` all-phone / `47.5%` foreground recall, `0.06%` neg FPR at `320px` + `>= 2%` area (`17.0 ms` all-image `1.75×` / `15.7 ms` steady-state `1.90×` vs `640px`) |
+| **Temporal Fusion (`exp4`)** | DAiSEE (`7,918` clips / `101` subjects; `1,638` official test) | Balanced LogReg `0.705` CV / `0.787` test AUROC (`ΔAUPRC = +0.055`, 95% subject-bootstrap CI `[+0.016, +0.100]` vs `S0`); Prior-Calibrated `0.783` test AUROC / `0.269` AUPRC / `0.044` Brier (`0.770` w/ Noisy-OR guardrails); `30→15` FPS PERCLOS `r = 0.9999`, `30→10` FPS `r >= 0.992` |
+| **CPU & Backend Profiling (`exp5`)** | Dual-thread CV loop + authenticated in-process `FastAPI TestClient` | Concurrent CV+YOLO `14.67 ms` (`68.2 FPS`) vs synchronous `56.98 ms` (`17.5 FPS`), async worker polling `9.58 Hz` (`44.42 ms` infer + `60 ms` sleep), Linear SHAP `0.59 ms`; `353 B` pseudonymous JSON (`4.14 KB/min`); `3,500`-row pagination `85.88 ms` (`34.18 ms` mean across `35` clients) |
 
 ---
 
@@ -94,7 +93,7 @@ flowchart LR
         WIN --> SCORE["TemporalBehaviorScorer (Calibrated LogReg + SHAP)"]
     end
 
-    SCORE -- "HTTPS POST /log (every 5s)" --> API["FastAPI Backend (Render)"]
+    SCORE -- "HTTPS POST /log (Bearer JWT, 353 B)" --> API["FastAPI Backend (Render)"]
     API -- "SQL / Auth" --> DB["Supabase (PostgreSQL + Auth)"]
     API -- "HTTPS GET /logs /alerts (every 10s)" --> WEB["Teacher & Student Dashboards (Netlify)"]
 ```
@@ -103,9 +102,9 @@ flowchart LR
 
 1. Student opens `ProctorAI.exe` → logs in via Tkinter window
 2. `ThreadedCamera` captures frames (`640px` width cap) while `AsyncPhoneDetector` runs `YOLOv8n @ 320px` in a daemon thread
-3. `ProctorPipeline` computes EAR/MAR/iris gaze and canonical 3D `solvePnP` head pose, runs `SessionCalibrator` baseline adaptation, and scores 10 s / 2 s Δt-weighted windows via `TemporalBehaviorScorer` (with top-3 SHAP risk drivers)
-4. Every 5 seconds, `send_log` posts the 11 core monitoring fields plus optional enriched telemetry (`calibration_ready`, `risk_drivers`, `fps`, `head_yaw`, `head_pitch`, `perclos`) to FastAPI
-5. Backend persists the 11 core columns in Supabase `monitoring_logs` and writes alerts with risk-driver descriptions to `alerts` when `suspicious_score >= 50`
+3. `ProctorPipeline` computes EAR/MAR/iris gaze and canonical 3D `solvePnP` head pose, runs `SessionCalibrator` baseline adaptation, and scores 10 s / 2 s Δt-weighted windows via `TemporalBehaviorScorer` (with Noisy-OR guardrails + top-3 SHAP/guardrail drivers)
+4. Every 5 seconds, `send_log` posts a 353 B pseudonymous payload (`student_id = "stu_<sha256[:12]>"`, zero `student_name`/email) with an `Authorization: Bearer` JWT to FastAPI
+5. Backend verifies the JWT against Supabase Auth, overwrites `student_id` with a server-side HMAC-SHA256 `stu_<hmac[:12]>` pseudonym (`student_name = NULL`), persists the 11 core columns in Supabase `monitoring_logs`, and writes pseudonymized alerts to `alerts` when `suspicious_score >= 50`
 6. Teacher Dashboard fetches logs every 10 seconds and displays charts and alerts
 
 ---
@@ -127,7 +126,7 @@ flowchart LR
 | Auto Logging            | Sends data every 5 seconds via background thread           |
 | Login Window            | Tkinter-based login authenticating against the backend     |
 | Visual Overlay          | Real-time panel showing all detection flags and score bars |
-| Student Name Display    | Shows logged-in student name on monitoring panel           |
+| Pseudonymous Logging    | Hashes identity locally to `stu_<hex12>` with zero PII sent |
 
 ### Teacher Dashboard (Web)
 
@@ -135,7 +134,7 @@ flowchart LR
 | ----------------------- | --------------------------------------------------------------------------- |
 | Total Logs Count        | Displays total monitoring events (up to 10,000 rows via `/logs` pagination) |
 | Active Students Pill    | Live count badge showing unique active students                             |
-| Instant Student Search  | Real-time zero-latency search box filtering logs by student name or email   |
+| Instant Student Search  | Real-time zero-latency search box filtering logs by pseudonymized student ID |
 | Student Dropdown Filter | Dynamic dropdown to filter analytics and charts for a single student        |
 | Avg Attention           | Average attention score across all logs / filtered student                  |
 | Avg Suspicious          | Average suspicious score across all logs / filtered student                 |
@@ -143,7 +142,7 @@ flowchart LR
 | Attention Chart         | Interactive line chart of attention scores over time                        |
 | Suspicious Chart        | Interactive line chart of suspicious scores over time                       |
 | Behavior Breakdown      | Doughnut chart — phone, talking, eyes closed, looking away                  |
-| Alert List              | High suspicious events with student name and timestamp                      |
+| Alert List              | High suspicious events with pseudonymized subject ID and timestamp          |
 | Smart Auto-Pagination   | Automatically fetches large datasets without row-limit truncation           |
 | Live Refresh            | Auto-refreshes every 10 seconds                                             |
 | Full Log Table          | Detailed table with all monitoring fields and badge indicators              |
@@ -163,11 +162,11 @@ flowchart LR
 
 | Feature            | Description                                                 |
 | ------------------ | ----------------------------------------------------------- |
-| Student Signup     | Email + password + full name + student ID                   |
-| Login              | Email/password with role-based redirect (teacher/student)   |
-| Email Verification | Supabase sends confirmation email on signup via Gmail SMTP  |
-| Forgot Password    | Password reset link sent via Gmail SMTP (sender: ProctorAI) |
-| Role Protection    | Teachers see all students; students see only their own data |
+| Student Signup     | Email + password + full name + student ID (server locks `role = "student"`) |
+| Login              | Email/password with role-based redirect and Bearer JWT (`teacher`/`student`) |
+| Email Verification | Supabase sends confirmation email on signup via Gmail SMTP                   |
+| Forgot Password    | Password reset link sent via Gmail SMTP (sender: ProctorAI)                  |
+| Role Protection    | `require_teacher` protects `/logs`, `/students`, `/alerts`; students read `/logs/me` |
 | Teacher Account    | Created manually via Supabase dashboard (not public signup) |
 
 ---
@@ -211,12 +210,13 @@ ProctorAI/
 │
 ├── backend/                                   # FastAPI backend
 │   ├── main.py                                # FastAPI app + CORS + router registration
+│   ├── auth_deps.py                           # Bearer JWT validation, RBAC guards, HMAC pseudonymizer
 │   ├── database.py                            # Supabase client initialization
 │   ├── models.py                              # Pydantic models (MonitoringLog etc.)
 │   ├── requirements.txt                     # Backend-specific dependencies
 │   └── routes/
-│       ├── auth.py                            # /signup /login /forgot-password
-│       └── logs.py                            # /log /logs /students /alerts
+│       ├── auth.py                            # /signup (student role-locked) /login /forgot-password
+│       └── logs.py                            # Protected /log /logs/me /logs /logs/{id} /students /alerts
 │
 ├── frontend/                                  # Web dashboard (static HTML/CSS/JS)
 │   ├── index.html                             # Login + Signup + Forgot Password page
@@ -296,7 +296,7 @@ Personal dashboard showing individual attention/suspicious scores, status badge,
 | SciPy, Pandas, PyArrow            | Statistical tests (`Wilcoxon`, `McNemar`) & `.parquet` I/O |
 | LightGBM, XGBoost, PyTorch        | Comparative gradient-boosted & `1D-CNN+BiGRU` baselines |
 | Matplotlib & Seaborn              | Deterministic publication figure regeneration          |
-| Pytest & FastAPI TestClient       | 18 unit & integration tests across CV & API layers     |
+| Pytest & FastAPI TestClient       | 19 unit & integration tests across CV, ML fusion, & API RBAC layers |
 
 ### Backend
 
@@ -422,8 +422,8 @@ Threading: daemon worker synchronized via threading.Lock() in main.py
 ### Primary Mode — Calibrated Temporal Fusion & Attribution (`TemporalBehaviorScorer`)
 
 1. `TemporalWindowExtractor` maintains Δt-weighted sliding windows (`10.0 s` primary, `2.0 s` short window) producing 16 time-normalized behavioral features (`FEATURE_NAMES` in `computer_vision/core/temporal_features.py`).
-2. `TemporalBehaviorScorer` loads `computer_vision/behavior_analysis/temporal_fusion_model.joblib` (`mode = "trained_ml_fusion"`), or falls back to calibrated logistic priors (`mode = "calibrated_logistic_prior"`).
-3. Risk probability `p` maps to `suspicious_score = round(100 * p)` and `attention_score = 100 - suspicious_score` (both clipped to `0–100`), alongside the top-3 positive risk drivers (`top_risk_drivers`) extracted via SHAP (`LinearExplainer` / `TreeExplainer`).
+2. `TemporalBehaviorScorer` loads `computer_vision/behavior_analysis/temporal_fusion_model.joblib` (prior-calibrated Logistic Regression, `mode = "trained_ml_fusion"`) or falls back to calibrated priors (`mode = "calibrated_logistic_prior"`), and wraps `p_ml` inside deterministic Noisy-OR integrity guardrails (`1 - (1 - p_ml) * prod(1 - p_k)`) covering phone detection, multi-face presence, camera absence, sustained off-axis gazing, high PERCLOS, and sustained MAR bursts (`susp = 1` focused vs `55–95` under violation scenarios).
+3. Total risk probability `p` maps to `suspicious_score = round(100 * p)` and `attention_score = 100 - suspicious_score` (clipped to `0–100`), alongside the top-3 positive risk drivers (`top_risk_drivers`) merging Linear SHAP contributions and guardrail log-odds `-ln(1 - p_k)`.
 
 ### Legacy Ablation Baseline (`score_legacy_heuristic`)
 
@@ -435,25 +435,25 @@ Fixed-threshold deductions/additions in `AttentionScorer` and `SuspiciousScorer`
 
 **Base URL:** `https://ai-classroom-exam-monitoring.onrender.com/api`
 
-| Method | Endpoint                | Description                            |
-| ------ | ----------------------- | -------------------------------------- |
-| POST   | `/auth/signup`          | Register a new student                 |
-| POST   | `/auth/login`           | Login, returns JWT access token        |
-| POST   | `/auth/forgot-password` | Send password reset email              |
-| POST   | `/log`                  | Submit a monitoring log entry          |
-| GET    | `/logs`                 | Get all logs (no limit — teacher view) |
-| GET    | `/logs/{student_id}`    | Get logs for a specific student        |
-| GET    | `/students`             | Get list of unique students from logs  |
-| GET    | `/alerts`               | Get high suspicious alert events       |
+| Method | Endpoint                | Auth / Scope | Description                            |
+| ------ | ----------------------- | ------------ | -------------------------------------- |
+| POST   | `/auth/signup`          | Public       | Register a new student (`role` locked server-side to `"student"`) |
+| POST   | `/auth/login`           | Public       | Login, returns Supabase JWT access token |
+| POST   | `/auth/forgot-password` | Public       | Send password reset email              |
+| POST   | `/log`                  | Bearer JWT   | Submit monitoring telemetry (overwritten with HMAC `stu_<hex12>`) |
+| GET    | `/logs/me`              | Bearer JWT   | Fetch authenticated user's own logs    |
+| GET    | `/logs`                 | Teacher RBAC | Get all pseudonymized logs (`403` for students) |
+| GET    | `/logs/{student_id}`    | Owner / Teacher | Fetch logs for a pseudonymized student ID |
+| GET    | `/students`             | Teacher RBAC | Get list of unique pseudonymized subject IDs |
+| GET    | `/alerts`               | Teacher RBAC | Get high suspicious alert events       |
 
 ### POST /log — Request Body Example
 
-Supports the 11 core telemetry fields stored in `monitoring_logs` plus optional enriched telemetry (`calibration_ready`, `risk_drivers`, `fps`, `head_yaw`, `head_pitch`, `perclos`) defined in `backend/models.py`:
+Requires `Authorization: Bearer <access_token>`. Supports the core pseudonymous telemetry fields (`~353 B` packed JSON serialized from `main.py` without `student_name` or raw email) plus optional enriched telemetry defined in `backend/models.py`:
 
 ```json
 {
-  "student_id": "student@email.com",
-  "student_name": "Shahriar Alom Masud",
+  "student_id": "stu_a1b2c3d4e5f6",
   "attention_score": 85,
   "suspicious_score": 15,
   "phone_detected": false,
