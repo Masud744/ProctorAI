@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/YOLOv8-Object Detection-FF6F00?style=flat-square&logoColor=white" alt="YOLO">
   <img src="https://img.shields.io/badge/scikit--learn-Temporal Fusion-F7931E?style=flat-square&logo=scikitlearn&logoColor=white" alt="scikit-learn">
   <img src="https://img.shields.io/badge/SHAP-Explainable AI-8A2BE2?style=flat-square&logoColor=white" alt="SHAP">
-  <img src="https://img.shields.io/badge/Pytest-19 Passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white" alt="Pytest">
+  <img src="https://img.shields.io/badge/Pytest-20 Passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white" alt="Pytest">
   <img src="https://img.shields.io/badge/Supabase-Database-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase">
   <img src="https://img.shields.io/badge/Chart.js-Analytics-FF6384?style=flat-square&logo=chartdotjs&logoColor=white" alt="Chartjs">
   <img src="https://img.shields.io/badge/HTML-Frontend-E34F26?style=flat-square&logo=html5&logoColor=white" alt="HTML">
@@ -69,15 +69,15 @@ The system was designed to solve a real problem: **how can a teacher monitor mul
 
 ProctorAI is verified through automated unit/integration tests and five reproducible public benchmarks under [experiments/](experiments/):
 
-- **Automated Test Suite (`tests/`):** `19` deterministic `pytest` checks covering canonical 3D `solvePnP` & iris gaze geometry, MAD session calibration, Δt-weighted FPS-invariant sliding windows, Noisy-OR guarded `TemporalBehaviorScorer` scenario alerts, FastAPI JWT/RBAC route protection, server-side student role lock, and zero-PII client telemetry payloads.
+- **Automated Test Suite (`tests/`):** `20` deterministic `pytest` checks covering canonical 3D `solvePnP` & iris gaze geometry, MAD session calibration (including off-axis warm-up poisoning rejection & `±12°` offset clamping), Δt-weighted FPS-invariant sliding windows, Noisy-OR guarded `TemporalBehaviorScorer` scenario alerts, FastAPI JWT/RBAC route protection, server-side student role lock, and domain-salted HMAC zero-PII client telemetry payloads.
 
 | Benchmark / Module | Dataset / Scope | Key Verified Metric |
 | :--- | :--- | :--- |
-| **Canonical 3D `solvePnP` (`exp1` & `exp5c`)** | BIWI Kinect (`20` subjects, `12,160` valid / `9,282` envelope frames; `240` baseline comparison frames) | `11.21° ± 3.34°` matched 2-axis (`8.78° ± 2.41°` 3-axis) vs legacy `29.15° ± 7.88°` (`W = 1.0, p = 3.81e-6`); `8.65° ± 2.55°` envelope 3-axis; false-forward at `>= 30°` cut `34.19% → 0.15%`; `0.39 ms` SQPNP vs `119.48 ms` `6DRepNet` (`8.09°` vs `8.41°` 3-axis) |
-| **Eye-Closure / Drowsiness (`exp2`)** | `23,116` images (`15,917` faces; `n = 128` stem-clean test) | `0.905–0.907` AUROC (LightGBM / RF) vs `0.783` fixed `EAR < 0.20` rule |
-| **Phone Detection (`exp3`)** | MS COCO `val2017` (`4,952` images; `214` phone / `59` foreground `>= 2%` phones) | `90.9%` image precision, `14.0%` all-phone / `47.5%` foreground recall, `0.06%` neg FPR at `320px` + `>= 2%` area (`17.0 ms` all-image `1.75×` / `15.7 ms` steady-state `1.90×` vs `640px`) |
-| **Temporal Fusion (`exp4`)** | DAiSEE (`7,918` clips / `101` subjects; `1,638` official test) | Balanced LogReg `0.705` CV / `0.787` test AUROC (`ΔAUPRC = +0.055`, 95% subject-bootstrap CI `[+0.016, +0.100]` vs `S0`); Prior-Calibrated `0.783` test AUROC / `0.269` AUPRC / `0.044` Brier (`0.770` w/ Noisy-OR guardrails); `30→15` FPS PERCLOS `r = 0.9999`, `30→10` FPS `r >= 0.992` |
-| **CPU & Backend Profiling (`exp5`)** | Dual-thread CV loop + authenticated in-process `FastAPI TestClient` | Concurrent CV+YOLO `14.67 ms` (`68.2 FPS`) vs synchronous `56.98 ms` (`17.5 FPS`), async worker polling `9.58 Hz` (`44.42 ms` infer + `60 ms` sleep), Linear SHAP `0.59 ms`; `353 B` pseudonymous JSON (`4.14 KB/min`); `3,500`-row pagination `85.88 ms` (`34.18 ms` mean across `35` clients) |
+| **Canonical 3D `solvePnP` (`exp1` & `exp5c`)** | BIWI Kinect (`20` subjects, `12,160` valid / `9,282` envelope frames; `240` comparison frames) | `11.21° ± 3.34°` matched 2-axis (`8.78° ± 2.41°` 3-axis) vs legacy `29.15° ± 7.88°` (`W = 1.0, p = 3.81e-6`); `8.65° ± 2.55°` envelope 3-axis (`59.2%` total coverage); false-forward at `>= 30°` cut `34.19% → 0.15%`; `12.94 ms` e2e SQPNP vs `142.90 ms` e2e `6DRepNet` (`11.3×` faster; `8.18°` vs `4.56°` matched 3-axis) |
+| **Eye-Closure / Drowsiness (`exp2`)** | `23,116` images (`15,917` faces; `n = 128` stem-clean test) | `0.905–0.907` AUROC (LightGBM / RF) vs `0.783` fixed `EAR < 0.20` rule (`24.79%` awake FPR across `n = 7,374`) |
+| **Phone Detection (`exp3`)** | MS COCO `val2017` (`4,952` images; `214` phone / `59` foreground `>= 2%` phones) | `90.9%` image precision (`[0.764, 0.969]`), `14.0%` all-phone / `47.5%` foreground recall, `0.06%` neg FPR at `320px` + `>= 2%` area (`17.0 ms` all-image `1.75×` / `15.7 ms` steady-state `1.90×` vs `640px`) |
+| **Temporal Fusion (`exp4`)** | DAiSEE (`7,918` clips / `101` subjects; `1,638` official test) | Balanced LogReg `0.705` CV / `0.787` test AUROC (`ΔAUPRC = +0.055`, `[+0.016, +0.100]` vs `S0`; `13/101 → 4/101` engaged false closure after MAD calibration, `p = 0.0069`); Prior-Calibrated `0.783` test AUROC / `0.269` AUPRC / `0.044` Brier (`0.770` guarded); `30→15/10` Hz & burst-drop PERCLOS `r >= 0.9994` across `91` clips |
+| **CPU & Backend Profiling (`exp5`)** | Dual-thread CV loop + authenticated in-process `FastAPI TestClient` | Concurrent CV+YOLO `16.77 ms` (`59.62 FPS` on `6` cores; `14.34 ms` / `69.71 FPS` pinned to `2` cores) vs sync `k=1` `62.71 ms` (`15.95 FPS`), async worker polling `11.97 Hz` (`23.52 ms` infer + `60 ms` sleep), Linear SHAP `0.51 ms`; `357 B` mean `[348–401 B]` JSON (`4.18 KB/min`); `3,500`-row pagination `80.60 ms` (`30.51 ms` mean across `35` clients) |
 
 ---
 
@@ -93,7 +93,7 @@ flowchart LR
         WIN --> SCORE["TemporalBehaviorScorer (Calibrated LogReg + SHAP)"]
     end
 
-    SCORE -- "HTTPS POST /log (Bearer JWT, 353 B)" --> API["FastAPI Backend (Render)"]
+    SCORE -- "HTTPS POST /log (Bearer JWT, ~357 B)" --> API["FastAPI Backend (Render)"]
     API -- "SQL / Auth" --> DB["Supabase (PostgreSQL + Auth)"]
     API -- "HTTPS GET /logs /alerts (every 10s)" --> WEB["Teacher & Student Dashboards (Netlify)"]
 ```
@@ -103,7 +103,7 @@ flowchart LR
 1. Student opens `ProctorAI.exe` → logs in via Tkinter window
 2. `ThreadedCamera` captures frames (`640px` width cap) while `AsyncPhoneDetector` runs `YOLOv8n @ 320px` in a daemon thread
 3. `ProctorPipeline` computes EAR/MAR/iris gaze and canonical 3D `solvePnP` head pose, runs `SessionCalibrator` baseline adaptation, and scores 10 s / 2 s Δt-weighted windows via `TemporalBehaviorScorer` (with Noisy-OR guardrails + top-3 SHAP/guardrail drivers)
-4. Every 5 seconds, `send_log` posts a 353 B pseudonymous payload (`student_id = "stu_<sha256[:12]>"`, zero `student_name`/email) with an `Authorization: Bearer` JWT to FastAPI
+4. Every 5 seconds, `send_log` posts a ~357 B mean (`348–401 B`) pseudonymous payload (`student_id = "stu_<hmac[:12]>"` using domain-salted HMAC-SHA256, zero `student_name`/email) with an `Authorization: Bearer` JWT to FastAPI
 5. Backend verifies the JWT against Supabase Auth, overwrites `student_id` with a server-side HMAC-SHA256 `stu_<hmac[:12]>` pseudonym (`student_name = NULL`), persists the 11 core columns in Supabase `monitoring_logs`, and writes pseudonymized alerts to `alerts` when `suspicious_score >= 50`
 6. Teacher Dashboard fetches logs every 10 seconds and displays charts and alerts
 
@@ -296,7 +296,7 @@ Personal dashboard showing individual attention/suspicious scores, status badge,
 | SciPy, Pandas, PyArrow            | Statistical tests (`Wilcoxon`, `McNemar`) & `.parquet` I/O |
 | LightGBM, XGBoost, PyTorch        | Comparative gradient-boosted & `1D-CNN+BiGRU` baselines |
 | Matplotlib & Seaborn              | Deterministic publication figure regeneration          |
-| Pytest & FastAPI TestClient       | 19 unit & integration tests across CV, ML fusion, & API RBAC layers |
+| Pytest & FastAPI TestClient       | 20 unit & integration tests across CV, ML fusion, & API RBAC layers |
 
 ### Backend
 
@@ -449,7 +449,7 @@ Fixed-threshold deductions/additions in `AttentionScorer` and `SuspiciousScorer`
 
 ### POST /log — Request Body Example
 
-Requires `Authorization: Bearer <access_token>`. Supports the core pseudonymous telemetry fields (`~353 B` packed JSON serialized from `main.py` without `student_name` or raw email) plus optional enriched telemetry defined in `backend/models.py`:
+Requires `Authorization: Bearer <access_token>`. Supports the core pseudonymous telemetry fields (`357 B` mean / `348–401 B` packed JSON serialized from `main.py` without `student_name` or raw email) plus optional enriched telemetry defined in `backend/models.py`:
 
 ```json
 {
@@ -811,7 +811,7 @@ LinkedIn: https://www.linkedin.com/in/shahriar-alom-masud
 
 ## License
 
-See [LICENSE](LICENSE) for full MIT License details.
+See [LICENSE](LICENSE) for full MIT License details covering ProctorAI source code. Note that optional/bundled `Ultralytics YOLOv8n` object detection is governed separately by GNU AGPL-3.0 (commercial deployment without AGPL-3.0 compliance requires an Ultralytics enterprise license or swapping to an Apache-2.0/BSD ONNX detector).
 
 ---
 

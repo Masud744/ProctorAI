@@ -1,16 +1,77 @@
 {
-  "effective_main_thread_fps": 68.48623257475099,
-  "concurrent_dual_thread_fps": 68.17093583857194,
-  "synchronous_inline_yolo_fps": 17.549726268622198,
-  "yolo_infer_mean_ms": 44.424971100011135,
-  "yolo_effective_poll_hz_with_60ms_sleep": 9.576253548035632,
-  "peak_rss_mb": 1480.5,
+  "effective_main_thread_fps": 59.13365526347943,
+  "concurrent_dual_thread_fps": 59.61897048556605,
+  "concurrent_dual_thread_p95_ms": 24.340000849224452,
+  "concurrent_dual_thread_max_ms": 170.9181369988073,
+  "sync_yolo_baselines": {
+    "k_1": {
+      "mean_ms": 62.7071020499443,
+      "p95_ms": 149.34349354898563,
+      "max_ms": 349.7108109986584,
+      "fps": 15.947156977586534
+    },
+    "k_3": {
+      "mean_ms": 26.60025598346086,
+      "p95_ms": 64.71333185008909,
+      "max_ms": 149.85041500040097,
+      "fps": 37.59362318248991
+    },
+    "k_5": {
+      "mean_ms": 25.017371766656044,
+      "p95_ms": 90.87069560009691,
+      "max_ms": 146.15961699928448,
+      "fps": 39.97222447374876
+    },
+    "k_10": {
+      "mean_ms": 18.880326383502204,
+      "p95_ms": 41.765217450301854,
+      "max_ms": 65.17097500000091,
+      "fps": 52.96518607187897
+    }
+  },
+  "synchronous_inline_yolo_fps": 15.947156977586534,
+  "two_core_constrained_cpu": {
+    "mean_ms": 14.344230922203375,
+    "p95_ms": 19.925403749402903,
+    "max_ms": 27.57691300030274,
+    "fps": 69.71443818937021
+  },
+  "yolo_infer_mean_ms": 23.523128174929298,
+  "yolo_infer_median_ms": 20.2523050002128,
+  "yolo_infer_iqr_ms": 10.77520474746052,
+  "yolo_effective_poll_hz_with_60ms_sleep": 11.97273164752185,
+  "peak_rss_mb": 1492.28125,
   "yolov8n_size_mb": 6.246372222900391,
   "logreg_model_size_kb": 39.642578125,
   "lgbm_model_size_kb": 637.0849609375,
-  "telemetry_payload_bytes": 353,
-  "telemetry_kb_per_min_at_5s": 4.13671875,
-  "backend_3500_rows_full_pagination_ms": 85.87682400047925,
-  "backend_35_clients_student_query_mean_ms": 34.181569685746844,
-  "backend_35_clients_student_query_p95_ms": 47.26677460002974
+  "telemetry_payload_bytes_min": 348,
+  "telemetry_payload_bytes_mean": 357.1,
+  "telemetry_payload_bytes_max": 401,
+  "telemetry_payload_bytes": 357,
+  "telemetry_kb_per_min_at_5s": 4.184765625000001,
+  "telemetry_example_json": {
+    "student_id": "stu_e1f4ef3ce15a",
+    "attention_score": 67,
+    "suspicious_score": 33,
+    "phone_detected": false,
+    "talking": true,
+    "eyes_closed": false,
+    "looking_forward": true,
+    "face_count": 1,
+    "multiple_faces": false,
+    "face_present": true,
+    "calibration_ready": false,
+    "risk_drivers": [
+      "gaze_dev_mean",
+      "pitch_abs_mean",
+      "off_axis_ratio"
+    ],
+    "fps": 30.0,
+    "head_yaw": 7.91,
+    "head_pitch": -6.63,
+    "perclos": 0.0
+  },
+  "backend_3500_rows_full_pagination_ms": 80.5991270008235,
+  "backend_35_clients_student_query_mean_ms": 30.506243628613966,
+  "backend_35_clients_student_query_p95_ms": 43.097506100639286
 }

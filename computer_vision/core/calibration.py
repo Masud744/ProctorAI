@@ -76,8 +76,8 @@ class SessionCalibrator:
             and obs.pose_valid
             and obs.within_envelope
             and obs.ear > 0.10
-            and abs(obs.yaw) <= 30.0
-            and abs(obs.pitch) <= 25.0
+            and abs(obs.yaw) <= 18.0
+            and abs(obs.pitch) <= 15.0
         )
         if valid_neutral:
             self._ears.append(obs.ear)
@@ -120,9 +120,9 @@ class SessionCalibrator:
             ear_thresh=ear_thresh,
             mar_baseline=mar_base,
             mar_var_thresh=mar_var_thresh,
-            yaw_offset=float(np.median(yaws)),
-            pitch_offset=float(np.median(pitches)),
-            roll_offset=float(np.median(rolls)),
+            yaw_offset=float(np.clip(np.median(yaws), -12.0, 12.0)),
+            pitch_offset=float(np.clip(np.median(pitches), -12.0, 12.0)),
+            roll_offset=float(np.clip(np.median(rolls), -12.0, 12.0)),
             gaze_offset=float(np.median(gazes)),
             yaw_tol=self.yaw_tol,
             pitch_tol=self.pitch_tol,

@@ -1,21 +1,22 @@
 \begin{table}[t!]
-\caption{CPU-only module latency breakdown on AMD Ryzen 5 3500X (640x480 frames).}
+\caption{CPU-only module latency breakdown on AMD Ryzen 5 3500X (640x480 frames; LogReg and SHAP over N=1,000 paired runs).}
 \label{tab:cpu_profile}
 \begin{tabular}{lccc}
 \toprule
 Pipeline Component & Mean (ms) & SD (ms) & P95 (ms) \\
 \midrule
-MediaPipe FaceDetection & 4.36 & 1.67 & 7.65 \\
-MediaPipe FaceMesh (Refined) & 6.71 & 1.96 & 9.75 \\
-3D SQPNP + EAR/MAR/Gaze & 0.36 & 0.24 & 0.60 \\
-SessionCalibrator + Temporal & 0.44 & 0.20 & 0.70 \\
-Fusion Scorer (LogReg Inference) & 0.65 & 0.23 & 1.19 \\
-Fusion Scorer (+ Linear SHAP) & 0.59 & 0.24 & 0.84 \\
-Fusion Scorer (+ LGBM TreeSHAP) & 3.30 & 2.21 & 7.86 \\
-End-to-End Main CV Loop (No Inline YOLO) & 14.60 & 3.00 & 19.56 \\
-Concurrent Main CV + Live Async YOLO & 14.67 & 3.76 & 20.96 \\
-Synchronous Main CV + Inline YOLO & 56.98 & 22.70 & 85.82 \\
-YOLOv8n @ 320px (Worker Infer.) & 44.42 & 39.53 & 59.06 \\
+MediaPipe FaceDetection & 3.74 & 1.23 & 5.95 \\
+MediaPipe FaceMesh (Refined) & 6.06 & 1.72 & 9.25 \\
+3D SQPNP + EAR/MAR/Gaze & 0.35 & 0.24 & 0.54 \\
+SessionCalibrator + Temporal & 0.39 & 0.09 & 0.55 \\
+Fusion Scorer (LogReg Inference) & 0.37 & 0.09 & 0.41 \\
+Fusion Scorer (+ Linear SHAP) & 0.51 & 0.07 & 0.57 \\
+Fusion Scorer (+ LGBM TreeSHAP) & 2.92 & 2.08 & 7.35 \\
+End-to-End Main CV Loop (No Inline YOLO) & 16.91 & 3.92 & 24.79 \\
+Concurrent Main CV + Live Async YOLO & 16.77 & 13.32 & 24.34 \\
+Synchronous Main CV + Inline YOLO (k=1) & 62.71 & N/A & 149.34 \\
+Synchronous Main CV + Periodic YOLO (k=5) & 25.02 & N/A & 90.87 \\
+YOLOv8n @ 320px (Worker Infer.) & 23.52 & 8.98 & 36.63 \\
 \bottomrule
 \end{tabular}
 \end{table}

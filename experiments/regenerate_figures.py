@@ -216,7 +216,7 @@ def build_fig4_daisee() -> None:
     fig, axes = plt.subplots(1, 2, figsize=(7.3, 3.25), gridspec_kw={"width_ratios": [1.05, 1.0]})
 
     ax = axes[0]
-    short_labels = ["S0\nLeg.", "S1\n3D", "S2\nPrior", "S3\nCal.", "S4a\nLGB-", "S4b\nLGB+", "S4c\nLR+", "S4d\nLRc"]
+    short_labels = ["S0\nLeg.", "S1\n3D", "S2a\nPr-", "S2b\nLR-", "S3\nCal.", "S4a\nLGB-", "S4b\nLGB+", "S4c\nLR+", "S4d\nLRc", "S4e\nGrd"]
     cv_aucs = abl_df["CV AUROC"].astype(float).to_numpy()
     cv_aps = abl_df["CV AUPRC"].astype(float).to_numpy()
     x = np.arange(len(short_labels))
@@ -229,8 +229,8 @@ def build_fig4_daisee() -> None:
         ax.text(rect.get_x() + rect.get_width() / 2.0, val + 0.015, f"{val:.3f}", ha="center", va="bottom", rotation=90, fontsize=6.5)
 
     ax.set_xticks(x)
-    ax.set_xticklabels(short_labels, fontsize=7.4)
-    ax.set_ylim(0.0, 0.96)
+    ax.set_xticklabels(short_labels, fontsize=6.4)
+    ax.set_ylim(0.0, 0.98)
     ax.set_ylabel("5-Fold Subject-Disjoint Score")
     ax.set_title("(a) Progressive Ablation Across Stages", loc="left", pad=8)
     ax.legend(frameon=True, facecolor="white", framealpha=0.95, edgecolor="#CBD5E1", loc="upper center", ncol=2, fontsize=7.3)

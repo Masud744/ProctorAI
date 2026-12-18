@@ -314,6 +314,39 @@ def evaluate_experiments(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, 
     best_prob = best_probs_clean["LightGBM"]
     mcnemar_p = _mcnemar_p(y_te_clean, rule_ear_mar_clean, (best_prob >= 0.5).astype(int))
 
+    # Image-level 1,000-resample bootstrap 95% CI on stem-clean test AUROC/AUPRC + awake rule FPR
+    awake_all = det[det["label"] == 1]
+    awake_clean = test_dedup[test_dedup["label"] == 1]
+    awake_ear_fpr = float((awake_all["ear"] < 0.20).mean())
+    awake_ear_mar_fpr = float(((awake_all["ear"] < 0.20) | (awake_all["mar"] > 0.50)).mean())
+    awake_clean_ear_fpr = float((awake_clean["ear"] < 0.20).mean())
+
+    rng_b = np.random.default_rng(42)
+    boot_ci: dict[str, dict[str, list[float]]] = {}
+    for model_name, prob_vec in best_probs_clean.items():
+        aucs, aps = [], []
+        n_c = len(y_te_clean)
+        for _ in range(1000):
+            idx = rng_b.integers(0, n_c, size=n_c)
+            yb = y_te_clean[idx]
+            if len(np.unique(yb)) < 2:
+                continue
+            aucs.append(float(roc_auc_score(yb, prob_vec[idx])))
+            aps.append(float(average_precision_score(yb, prob_vec[idx])))
+        boot_ci[model_name] = {
+            "auroc_ci95": [float(np.quantile(aucs, 0.025)), float(np.quantile(aucs, 0.975))],
+            "auprc_ci95": [float(np.quantile(aps, 0.025)), float(np.quantile(aps, 0.975))],
+        }
+        for row in summary_rows:
+            if row["Model"] == model_name:
+                ci_a = boot_ci[model_name]["auroc_ci95"]
+                mean_a = float(row["Stem-Clean AUROC"].split(" ")[0])
+                row["Stem-Clean AUROC (95% CI)"] = f"{mean_a:.3f} [{ci_a[0]:.3f}, {ci_a[1]:.3f}]"
+
+    for row in summary_rows:
+        if "Stem-Clean AUROC (95% CI)" not in row:
+            row["Stem-Clean AUROC (95% CI)"] = row["Stem-Clean AUROC"]
+
     # Plot ROC + PR curves
     configure_publication_plots()
     fig, axes = plt.subplots(1, 2, figsize=(7.0, 3.0))
@@ -346,6 +379,11 @@ def evaluate_experiments(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, 
         "stem_clean_test_n": int(len(test_dedup)),
         "train_test_stem_overlap_removed": int(len(test_df) - len(test_dedup)),
         "unique_group_cv_n": int(len(unique_det)),
+        "awake_detected_n": int(len(awake_all)),
+        "fixed_ear_awake_fpr_all": awake_ear_fpr,
+        "fixed_ear_or_mar_awake_fpr_all": awake_ear_mar_fpr,
+        "fixed_ear_awake_fpr_clean": awake_clean_ear_fpr,
+        "stem_clean_bootstrap_ci95": boot_ci,
         "mcnemar_rule_vs_lgbm_p": mcnemar_p,
         "mean_facemesh_ms": float(det["latency_ms"].mean()),
     }

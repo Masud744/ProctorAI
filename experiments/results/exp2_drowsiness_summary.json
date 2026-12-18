@@ -6,6 +6,62 @@
   "stem_clean_test_n": 128,
   "train_test_stem_overlap_removed": 1434,
   "unique_group_cv_n": 5541,
+  "awake_detected_n": 7374,
+  "fixed_ear_awake_fpr_all": 0.24789802007051803,
+  "fixed_ear_or_mar_awake_fpr_all": 0.38717114184974233,
+  "fixed_ear_awake_fpr_clean": 0.041666666666666664,
+  "stem_clean_bootstrap_ci95": {
+    "LogisticRegression": {
+      "auroc_ci95": [
+        0.7001054067460318,
+        0.8561243474662592
+      ],
+      "auprc_ci95": [
+        0.804043770132818,
+        0.9256827110155555
+      ]
+    },
+    "RandomForest": {
+      "auroc_ci95": [
+        0.858634317973649,
+        0.9507726954418131
+      ],
+      "auprc_ci95": [
+        0.9129777862582479,
+        0.9767430254392515
+      ]
+    },
+    "HistGradientBoosting": {
+      "auroc_ci95": [
+        0.8436945314197637,
+        0.9448511520984925
+      ],
+      "auprc_ci95": [
+        0.8962914147669289,
+        0.9702257158023304
+      ]
+    },
+    "LightGBM": {
+      "auroc_ci95": [
+        0.8519844933712122,
+        0.9487002345838315
+      ],
+      "auprc_ci95": [
+        0.8981661466467799,
+        0.9716312514861889
+      ]
+    },
+    "XGBoost": {
+      "auroc_ci95": [
+        0.8535913599054844,
+        0.9517955729166667
+      ],
+      "auprc_ci95": [
+        0.8984497868778091,
+        0.9748658150993548
+      ]
+    }
+  },
   "mcnemar_rule_vs_lgbm_p": 0.7003113729368903,
   "mean_facemesh_ms": 9.004816287366397
 }

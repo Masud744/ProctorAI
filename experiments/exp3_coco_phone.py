@@ -1,4 +1,5 @@
 import argparse
+import math
 from pathlib import Path
 import shutil
 import sys
@@ -148,6 +149,16 @@ def run_coco_eval(imgsz_list: tuple[int, ...] = (320, 640), keep_raw: bool = Fal
     return out_df
 
 
+def _wilson_ci(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
+    if n <= 0:
+        return 0.0, 0.0
+    p = k / n
+    denom = 1.0 + (z * z) / n
+    center = (p + (z * z) / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * n)) / n)) / denom
+    return max(0.0, center - half), min(1.0, center + half)
+
+
 def summarize_coco(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     y_all = df["gt_has_phone"].to_numpy()
     # Prominent foreground phones (>=2% of frame) vs negative (no phone) to match webcam hand-held scale
@@ -156,6 +167,7 @@ def summarize_coco(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     y_fg = fg_df["gt_has_phone"].to_numpy()
 
     configs = []
+    exact_counts: dict[str, dict] = {}
     for sz in (320, 640):
         for min_area_pct, label_area in [(0.0, "No filter"), (0.5, ">= 0.5%"), (1.0, ">= 1.0%"), (2.0, ">= 2.0% (Prod)")]:
             min_a = min_area_pct / 100.0
@@ -168,21 +180,31 @@ def summarize_coco(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
             rec = tp / max(1, tp + fn)
             f1 = 2 * prec * rec / max(1e-9, prec + rec)
             fpr = fp / max(1, fp + tn)
+            prec_ci = _wilson_ci(tp, tp + fp)
 
             pred_fg = (fg_df[f"phone_max_area_ge40_{sz}"] > 0.0) & (fg_df[f"phone_max_area_ge40_{sz}"] >= min_a)
             tp_fg = int(np.sum(pred_fg & y_fg))
             fn_fg = int(np.sum(~pred_fg & y_fg))
             rec_fg = tp_fg / max(1, tp_fg + fn_fg)
+            rec_fg_ci = _wilson_ci(tp_fg, tp_fg + fn_fg)
+
+            exact_counts[f"{sz}_{label_area}"] = {
+                "tp": tp, "fp": fp, "fn": fn, "tn": tn,
+                "tp_fg": tp_fg, "fn_fg": fn_fg,
+                "prec_wilson_ci95": [round(prec_ci[0], 4), round(prec_ci[1], 4)],
+                "rec_fg_wilson_ci95": [round(rec_fg_ci[0], 4), round(rec_fg_ci[1], 4)],
+            }
 
             configs.append(
                 {
                     "Input Size": f"{sz}x{sz}",
                     "Area Filter": label_area,
                     "All Precision": f"{prec:.3f}",
+                    "Prec. 95% CI": f"[{prec_ci[0]:.3f}, {prec_ci[1]:.3f}]",
                     "All Recall": f"{rec:.3f}",
                     "All F1": f"{f1:.3f}",
                     "Foreground (>=2%) Recall": f"{rec_fg:.3f}",
-                    "Neg FPR (%)": f"{100.0 * fpr:.2f}%",
+                    "Neg FP (Rate %)": f"{fp} ({100.0 * fpr:.2f}%)",
                     "CPU Latency (ms)": f"{df[f'ms_{sz}'].mean():.1f}",
                 }
             )
@@ -215,11 +237,13 @@ def summarize_coco(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
 
     meta = {
         "total_images": int(len(df)),
+        "negative_images": int((~y_all).sum()),
         "gt_phone_images": int(y_all.sum()),
         "gt_foreground_phone_images_ge2pct": int(y_fg.sum()),
         "mean_ms_320": float(lat320.mean()),
         "mean_ms_640": float(lat640.mean()),
         "speedup_320_vs_640": float(lat640.mean() / max(1e-6, lat320.mean())),
+        "exact_counts": exact_counts,
     }
     return summary_df, meta
 

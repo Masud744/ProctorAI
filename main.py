@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import os
 import sys
 import threading
@@ -25,9 +26,13 @@ MODEL_BUNDLE_PATH = os.path.join(
 )
 
 
+_CLIENT_SALT = os.urandom(32)
+
+
 def anonymize_subject_id(raw_id: str) -> str:
-    """Derive a non-PII client-side subject identifier from the account UUID."""
-    digest = hashlib.sha256(raw_id.encode("utf-8")).hexdigest()
+    """Derive a salted pseudonymous client label from the account UUID."""
+    salt = (os.getenv("TELEMETRY_SALT") or "").encode("utf-8") or _CLIENT_SALT
+    digest = hmac.new(salt, raw_id.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"stu_{digest[:12]}"
 
 

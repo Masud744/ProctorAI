@@ -336,8 +336,10 @@ def evaluate_biwi(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     ]
     summary_df = pd.DataFrame(summary_rows)
 
-    # Quantify severe off-axis failure of legacy detector (GT turn >= 30 deg marked looking_forward)
-    severe = det[np.maximum(det["gt_yaw"].abs(), det["gt_pitch"].abs()) >= 30.0]
+    # Quantify severe off-axis failure and full 18/15-deg operating-point confusion metrics
+    gt_off = (det["gt_yaw"].abs() >= 18.0) | (det["gt_pitch"].abs() >= 15.0)
+    severe_mask = np.maximum(det["gt_yaw"].abs(), det["gt_pitch"].abs()) >= 30.0
+    severe = det[severe_mask]
     legacy_false_forward_rate = float(severe["legacy_forward"].mean()) if len(severe) else 0.0
     env_false_forward_rate = float(
         (
@@ -347,6 +349,42 @@ def evaluate_biwi(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
             & (severe["est_pitch"].abs() <= 15.0)
         ).mean()
     )
+
+    def _op_metrics(gt_away: pd.Series, pred_away: pd.Series, gt_sev: pd.Series) -> dict[str, float | int]:
+        tp = int(np.sum(gt_away & pred_away))
+        fp = int(np.sum(~gt_away & pred_away))
+        fn = int(np.sum(gt_away & ~pred_away))
+        tn = int(np.sum(~gt_away & ~pred_away))
+        prec = float(tp / max(1, tp + fp))
+        rec = float(tp / max(1, tp + fn))
+        fpr = float(fp / max(1, fp + tn))
+        f1 = float(2 * prec * rec / max(1e-9, prec + rec))
+        sev_miss = float(np.mean(~pred_away[gt_sev])) if int(gt_sev.sum()) > 0 else 0.0
+        return {
+            "n_frames": int(len(gt_away)),
+            "tp": tp,
+            "fp": fp,
+            "fn": fn,
+            "tn": tn,
+            "precision": prec,
+            "recall": rec,
+            "forward_fpr": fpr,
+            "f1": f1,
+            "severe_ge30_miss_rate": sev_miss,
+        }
+
+    pred_away_leg = ~det["legacy_forward"].astype(bool)
+    pred_away_raw_all = (det["est_yaw"].abs() > 18.0) | (det["est_pitch"].abs() > 15.0)
+    pred_away_env = (~det["within_envelope"]) | (det["est_yaw"].abs() > 18.0) | (det["est_pitch"].abs() > 15.0)
+
+    gt_off_cal = (cal_df["gt_yaw"].abs() >= 18.0) | (cal_df["gt_pitch"].abs() >= 15.0)
+    gt_sev_cal = np.maximum(cal_df["gt_yaw"].abs(), cal_df["gt_pitch"].abs()) >= 30.0
+    pred_away_cal = (cal_df["cal_yaw"].abs() > 18.0) | (cal_df["cal_pitch"].abs() > 15.0)
+
+    op_legacy = _op_metrics(gt_off, pred_away_leg, severe_mask)
+    op_raw_all = _op_metrics(gt_off, pred_away_raw_all, severe_mask)
+    op_env = _op_metrics(gt_off, pred_away_env, severe_mask)
+    op_cal = _op_metrics(gt_off_cal, pred_away_cal, gt_sev_cal)
 
     wilcoxon_all_stat, wilcoxon_all_p = stats.wilcoxon(subj_df["leg_py_mae"], subj_df["raw_py_mae"])
     wilcoxon_env_stat, wilcoxon_env_p = stats.wilcoxon(subj_df["leg_env_py_mae"], subj_df["env_py_mae"])
@@ -370,18 +408,36 @@ def evaluate_biwi(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         "subjects_evaluated": int(len(subj_df)),
         "sequences_evaluated": int(df["sequence"].nunique()),
         "within_envelope_frames": int(len(env)),
+        "within_envelope_total_rate": float(len(env) / len(df)),
+        "within_envelope_detected_rate": float(len(env) / len(det)),
         "out_of_envelope_frames": int(len(out_env)),
         "out_of_envelope_mae3_deg": out_env_mae3,
+        "reproj_le15_pass_rate": float((valid["reproj_error_px"] <= 15.0).mean()),
+        "reproj_median_px": float(valid["reproj_error_px"].median()),
+        "reproj_p95_px": float(valid["reproj_error_px"].quantile(0.95)),
+        "reproj_max_px": float(valid["reproj_error_px"].max()),
         "legacy_all_py_mae_mean": float(subj_df["leg_py_mae"].mean()),
         "legacy_all_py_mae_sd": float(subj_df["leg_py_mae"].std()),
         "canonical_all_py_mae_mean": float(subj_df["raw_py_mae"].mean()),
         "canonical_all_py_mae_sd": float(subj_df["raw_py_mae"].std()),
+        "canonical_all_mae3_mean": float(subj_df["raw_mae3"].mean()),
+        "canonical_all_mae3_sd": float(subj_df["raw_mae3"].std()),
         "legacy_env_py_mae_mean": float(subj_df["leg_env_py_mae"].mean()),
         "legacy_env_py_mae_sd": float(subj_df["leg_env_py_mae"].std()),
         "canonical_env_py_mae_mean": float(subj_df["env_py_mae"].mean()),
         "canonical_env_py_mae_sd": float(subj_df["env_py_mae"].std()),
+        "canonical_env_mae3_mean": float(subj_df["env_mae3"].mean()),
+        "canonical_env_mae3_sd": float(subj_df["env_mae3"].std()),
+        "cal_env_py_mae_mean": float((0.5 * (subj_df["cal_pitch"] + subj_df["cal_yaw"])).mean()),
+        "cal_env_mae3_mean": float(subj_df["cal_mae3"].mean()),
         "legacy_false_forward_at_gt_ge30deg": legacy_false_forward_rate,
         "canonical_false_forward_at_gt_ge30deg": env_false_forward_rate,
+        "operating_point_18_15": {
+            "legacy_all": op_legacy,
+            "canonical_raw_all": op_raw_all,
+            "canonical_env_gate": op_env,
+            "canonical_env_calibrated": op_cal,
+        },
         "pearson_r_yaw_env": r_yaw,
         "pearson_r_pitch_env": r_pitch,
         "wilcoxon_all_matched_py_stat": float(wilcoxon_all_stat),

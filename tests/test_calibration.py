@@ -76,3 +76,18 @@ def test_calibrator_warmup_timeout_zero_samples_and_reset():
     assert not cal_empty.profile.calibrated
     assert cal_empty.profile.samples_used == 0
 
+
+def test_calibrator_blocks_off_axis_poisoning_and_caps_offset():
+    cal_poison = SessionCalibrator(min_samples=15)
+    for i in range(20):
+        cal_poison.update(_obs(i * 0.1, yaw=24.0, pitch=-18.0))
+    assert not cal_poison.profile.calibrated
+    assert cal_poison.profile.samples_used == 0
+
+    cal_cap = SessionCalibrator(min_samples=10)
+    for i in range(10):
+        cal_cap.update(_obs(i * 0.1, yaw=17.0, pitch=-14.5))
+    assert cal_cap.profile.calibrated
+    assert cal_cap.profile.yaw_offset == 12.0
+    assert cal_cap.profile.pitch_offset == -12.0
+

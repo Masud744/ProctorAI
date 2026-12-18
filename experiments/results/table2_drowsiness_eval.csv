@@ -1,8 +1,8 @@
-Model,Official Test F1,Stem-Clean Test Acc,Stem-Clean Test F1,Stem-Clean AUROC,5-Fold Stem-Group AUROC
-Fixed Rule (EAR < 0.20),0.384,0.664,0.645,0.783,N/A
-Fixed Rule (EAR < 0.20 OR MAR > 0.50),0.629,0.758,0.770,0.836,N/A
-LogisticRegression,0.657 $\pm$ 0.000,0.688 $\pm$ 0.000,0.701 $\pm$ 0.000,0.785 $\pm$ 0.000,0.658
-RandomForest,0.760 $\pm$ 0.002,0.815 $\pm$ 0.004,0.838 $\pm$ 0.004,0.907 $\pm$ 0.000,0.777
-HistGradientBoosting,0.757 $\pm$ 0.003,0.784 $\pm$ 0.007,0.807 $\pm$ 0.007,0.896 $\pm$ 0.002,0.770
-LightGBM,0.763 $\pm$ 0.000,0.781 $\pm$ 0.000,0.806 $\pm$ 0.000,0.905 $\pm$ 0.000,0.768
-XGBoost,0.756 $\pm$ 0.001,0.781 $\pm$ 0.006,0.803 $\pm$ 0.007,0.902 $\pm$ 0.003,0.775
+Model,Official Test F1,Stem-Clean Test Acc,Stem-Clean Test F1,Stem-Clean AUROC,5-Fold Stem-Group AUROC,Stem-Clean AUROC (95% CI)
+Fixed Rule (EAR < 0.20),0.384,0.664,0.645,0.783,N/A,0.783
+Fixed Rule (EAR < 0.20 OR MAR > 0.50),0.629,0.758,0.770,0.836,N/A,0.836
+LogisticRegression,0.657 $\pm$ 0.000,0.688 $\pm$ 0.000,0.701 $\pm$ 0.000,0.785 $\pm$ 0.000,0.658,"0.785 [0.700, 0.856]"
+RandomForest,0.760 $\pm$ 0.002,0.815 $\pm$ 0.004,0.838 $\pm$ 0.004,0.907 $\pm$ 0.000,0.777,"0.907 [0.859, 0.951]"
+HistGradientBoosting,0.757 $\pm$ 0.003,0.784 $\pm$ 0.007,0.807 $\pm$ 0.007,0.896 $\pm$ 0.002,0.770,"0.896 [0.844, 0.945]"
+LightGBM,0.763 $\pm$ 0.000,0.781 $\pm$ 0.000,0.806 $\pm$ 0.000,0.905 $\pm$ 0.000,0.768,"0.905 [0.852, 0.949]"
+XGBoost,0.756 $\pm$ 0.001,0.781 $\pm$ 0.006,0.803 $\pm$ 0.007,0.902 $\pm$ 0.003,0.775,"0.902 [0.854, 0.952]"

@@ -45,12 +45,14 @@ from common import (  # noqa: E402
     DATA_DIR,
     FIGURES_DIR,
     RESULTS_DIR,
+    RemoteZipReader,
     configure_publication_plots,
     export_latex_table,
     hf_download,
     save_json,
     seed_everything,
 )
+from huggingface_hub import hf_hub_url  # noqa: E402
 from computer_vision.behavior_analysis.temporal_fusion import TemporalBehaviorScorer  # noqa: E402
 from computer_vision.core.calibration import BaselineProfile, SessionCalibrator  # noqa: E402
 from computer_vision.core.geometry import (  # noqa: E402
@@ -515,6 +517,125 @@ class TemporalBiGRU(nn.Module):
         return self.head(pooled).squeeze(-1)
 
 
+def _extract_fps_clip_bytes(args: tuple[str, bytes]) -> tuple[str, list[FrameObservation]] | None:
+    stem, raw_bytes = args
+    cv2.setNumThreads(1)
+    fd = mp.solutions.face_detection.FaceDetection(model_selection=0, min_detection_confidence=0.5)
+    fm = mp.solutions.face_mesh.FaceMesh(static_image_mode=False, max_num_faces=1, refine_landmarks=True)
+    try:
+        obs30, _, _ = _extract_clip_metrics(raw_bytes, 30.0, fd, fm)
+        return stem, obs30
+    except Exception:
+        return None
+    finally:
+        fd.close()
+        fm.close()
+
+
+def extract_expanded_fps_invariance(df_meta: pd.DataFrame, workers: int) -> pd.DataFrame:
+    """Benchmark uniform, jittered, and burst-dropped frame rates across stratified DAiSEE clips."""
+    exp_pq = RESULTS_DIR / "daisee_fps_expanded.parquet"
+    if exp_pq.exists():
+        print(f"Loading cached expanded FPS invariance from {exp_pq}")
+        return pd.read_parquet(exp_pq)
+
+    vt = df_meta[df_meta["split"].isin(["Validation", "Test"])].sort_values(["subject_id", "clip_stem"]).copy()
+    # Select up to 3 stratified clips per subject across Val/Test (preferring one low_engagement if present)
+    chosen_stems: list[str] = []
+    chosen_subjs: list[str] = []
+    for subj, grp in vt.groupby("subject_id", sort=True):
+        lo = grp[grp["low_engagement"] == 1].head(1)
+        hi = grp[grp["low_engagement"] == 0].head(2)
+        picks = pd.concat([lo, hi]).drop_duplicates("clip_stem").head(3)
+        for _, r in picks.iterrows():
+            chosen_stems.append(str(r["clip_stem"]))
+            chosen_subjs.append(str(subj))
+        if len(chosen_stems) >= 90:
+            break
+
+    # Include each selected subject's earliest clip for exact causal SessionCalibrator initialization
+    first_stems = {
+        subj: str(df_meta[df_meta["subject_id"] == subj].sort_values("clip_stem").iloc[0]["clip_stem"])
+        for subj in set(chosen_subjs)
+    }
+    needed_stems = sorted(set(chosen_stems) | set(first_stems.values()))
+
+    print(f"Streaming {len(needed_stems)} DAiSEE clips via HTTP Range across {len(set(chosen_subjs))} subjects for expanded FPS test...")
+    zip_url = hf_hub_url(REPO_ID, ZIP_NAME, repo_type="dataset")
+    rz = RemoteZipReader(zip_url)
+    stem_to_entry = {
+        Path(name).stem: name for name in rz.entries if name.endswith(".avi") and "/DataSet/" in name
+    }
+
+    fetch_items = [(st, stem_to_entry[st]) for st in needed_stems if st in stem_to_entry]
+    raw_map: dict[str, bytes] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as tex:
+        futs = {tex.submit(rz.read_bytes, ent): st for st, ent in fetch_items}
+        for fut in concurrent.futures.as_completed(futs):
+            raw_map[futs[fut]] = fut.result()
+
+    obs_map: dict[str, list[FrameObservation]] = {}
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pex:
+        for res in pex.map(_extract_fps_clip_bytes, list(raw_map.items())):
+            if res is not None:
+                st, obs30 = res
+                obs_map[st] = obs30
+
+    subj_bases: dict[str, BaselineProfile] = {}
+    for subj, f_stem in first_stems.items():
+        if f_stem not in obs_map:
+            subj_bases[subj] = BaselineProfile(calibrated=False)
+            continue
+        cal = SessionCalibrator(min_samples=25, max_warmup_sec=6.0)
+        for o in obs_map[f_stem][::3]:
+            cal.update(o)
+        subj_bases[subj] = cal.profile
+
+    rng = np.random.default_rng(42)
+    cue_keys = [
+        "perclos", "off_axis_ratio", "face_presence_ratio", "mar_var_short",
+        "max_away_sec", "ear_std", "blink_rate_per_min", "gaze_dev_mean",
+        "yaw_abs_mean", "pitch_abs_mean",
+    ]
+    rows = []
+    for st, subj in zip(chosen_stems, chosen_subjs):
+        obs30 = obs_map.get(st, [])
+        if len(obs30) < 60:
+            continue
+        base = subj_bases.get(subj, BaselineProfile(calibrated=False))
+
+        # Build jittered (~15 Hz) and burst-dropped (10% frame drop in 5-frame bursts) schedules
+        j_idx = [0]
+        pos = 0
+        while True:
+            pos += int(rng.choice([1, 2, 3], p=[0.25, 0.50, 0.25]))
+            if pos >= len(obs30):
+                break
+            j_idx.append(pos)
+        n30 = len(obs30)
+        burst_drop = set(range(n30 // 3, min(n30, n30 // 3 + 5))) | set(range((2 * n30) // 3, min(n30, (2 * n30) // 3 + 5)))
+        regimes = {
+            "30hz": obs30,
+            "15hz": obs30[::2],
+            "10hz": obs30[::3],
+            "jitter15": [obs30[i] for i in j_idx],
+            "burst10": [obs30[i] for i in range(n30) if i not in burst_drop],
+        }
+        rec: dict[str, object] = {"clip_stem": st, "subject_id": subj, "n30": n30}
+        for reg_name, seq_obs in regimes.items():
+            ext = TemporalWindowExtractor(window_sec=12.0, short_sec=2.0)
+            out_f = {k: 0.0 for k in FEATURE_NAMES}
+            for o in seq_obs:
+                out_f = ext.update(o, base)
+            for ck in cue_keys:
+                rec[f"{ck}__{reg_name}"] = float(out_f[ck])
+        rows.append(rec)
+
+    exp_df = pd.DataFrame(rows)
+    exp_df.to_parquet(exp_pq, index=False)
+    return exp_df
+
+
 def train_eval_seq_gru(
     X_tr: np.ndarray,
     y_tr: np.ndarray,
@@ -654,7 +775,7 @@ def _make_tabular_models(pos_weight: float, seed: int) -> dict[str, object]:
     }
 
 
-def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame) -> None:
+def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame, exp_fps_df: pd.DataFrame) -> None:
     feat_cols = list(FEATURE_NAMES)
     uncal_cols = [f"uncal_{k}" for k in FEATURE_NAMES]
 
@@ -687,6 +808,16 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
     cv_metrics_store: dict[str, list[dict[str, float]]] = {}
     te_metrics_store: dict[str, list[dict[str, float]]] = {}
 
+    results_rows = []
+    oof_store: dict[str, np.ndarray] = {}
+    test_store: dict[str, np.ndarray] = {}
+    fold_aucs: dict[str, list[float]] = {}
+    cv_metrics_store: dict[str, list[dict[str, float]]] = {}
+    te_metrics_store: dict[str, list[dict[str, float]]] = {}
+
+    guarded_oof = np.zeros(len(y), dtype=np.float64)
+    feat_records_all = df[feat_cols].to_dict(orient="records")
+
     for nm in model_names:
         cv_metrics_list, te_metrics_list = [], []
         last_oof = None
@@ -704,10 +835,16 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
                     clf = _make_tabular_models(pos_w, seed)[nm]
                     clf.fit(X_cal[tr_i], y[tr_i])
                     prob_va = clf.predict_proba(X_cal[va_i])[:, 1]
+                    if nm == "LogisticRegression (Calibrated Prior)" and seed == 42:
+                        sc_fold = TemporalBehaviorScorer()
+                        sc_fold._model = clf
+                        sc_fold._feature_names = list(FEATURE_NAMES)
+                        sc_fold._mode = "trained_ml_fusion"
+                        for idx_v in va_i:
+                            guarded_oof[idx_v] = sc_fold.score(feat_records_all[idx_v], include_drivers=False).risk_probability
                 oof[va_i] = prob_va
                 f_aucs.append(float(roc_auc_score(y[va_i], prob_va)))
 
-            # Optimal Youden threshold estimated only on CV oof; test evaluated fairly at 0.5 / calibrated prob
             cv_m = _metrics(y, oof)
             cv_metrics_list.append(cv_m)
             last_oof = oof
@@ -729,15 +866,74 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
         cv_metrics_store[nm] = cv_metrics_list
         te_metrics_store[nm] = te_metrics_list
 
+    # Fit deployed Train+Val LogisticRegression bundle first so Guarded Deployed is in both CV and Test tables
+    pos_w_final = float((len(y[tr_mask]) - y[tr_mask].sum()) / max(1, y[tr_mask].sum()))
+    final_logreg = _make_tabular_models(pos_w_final, 42)["LogisticRegression (Calibrated Prior)"]
+    final_logreg.fit(X_cal[tr_mask], y[tr_mask])
+    logreg_bg = final_logreg.named_steps["scaler"].transform(X_cal[tr_mask][:300])
+    logreg_path = RESULTS_DIR / "proctor_fusion_logreg.joblib"
+    joblib.dump({"model": final_logreg, "feature_names": FEATURE_NAMES, "background": logreg_bg}, logreg_path)
+
+    prod_scorer = TemporalBehaviorScorer(model_path=logreg_path)
+    te_records = df.loc[te_mask, feat_cols].to_dict(orient="records")
+    guarded_test_probs = np.asarray([prod_scorer.score(rec, include_drivers=False).risk_probability for rec in te_records], dtype=np.float64)
+    guarded_cv_metrics = _metrics(y, guarded_oof)
+    guarded_test_metrics = _metrics(y[te_mask], guarded_test_probs)
+
+    oof_store["Deployed Guarded LogReg"] = guarded_oof
+    test_store["Deployed Guarded LogReg"] = guarded_test_probs
+    cv_metrics_store["Deployed Guarded LogReg"] = [guarded_cv_metrics]
+    te_metrics_store["Deployed Guarded LogReg"] = [guarded_test_metrics]
+
+    # Subject-cluster bootstrap 95% CIs (1,000 resamples) across all 101 CV subjects & 19 Test subjects
+    all_groups = groups
+    unique_subjs_all = np.unique(all_groups)
+    subj_idx_all = {sid: np.where(all_groups == sid)[0] for sid in unique_subjs_all}
+    te_groups = groups[te_mask]
+    unique_subjs_te = np.unique(te_groups)
+    subj_idx_te = {sid: np.where(te_groups == sid)[0] for sid in unique_subjs_te}
+
+    def _cluster_boot_ci(y_vec: np.ndarray, prob_vec: np.ndarray, s_ids: np.ndarray, s_map: dict, rng: np.random.Generator) -> dict[str, list[float]]:
+        aucs, aps = [], []
+        for _ in range(1000):
+            picked = rng.choice(s_ids, size=len(s_ids), replace=True)
+            idx = np.concatenate([s_map[sid] for sid in picked])
+            yb = y_vec[idx]
+            if len(np.unique(yb)) < 2:
+                continue
+            aucs.append(float(roc_auc_score(yb, prob_vec[idx])))
+            aps.append(float(average_precision_score(yb, prob_vec[idx])))
+        return {
+            "auroc_ci95": [float(np.quantile(aucs, 0.025)), float(np.quantile(aucs, 0.975))],
+            "auprc_ci95": [float(np.quantile(aps, 0.025)), float(np.quantile(aps, 0.975))],
+        }
+
+    rng_ci = np.random.default_rng(42)
+    model_boot_cis: dict[str, dict] = {}
+    all_eval_names = model_names + ["Deployed Guarded LogReg"]
+    for nm in all_eval_names:
+        cv_ci = _cluster_boot_ci(y, oof_store[nm], unique_subjs_all, subj_idx_all, rng_ci)
+        te_ci = _cluster_boot_ci(y[te_mask], test_store[nm], unique_subjs_te, subj_idx_te, rng_ci)
+        model_boot_cis[nm] = {"cv": cv_ci, "test": te_ci}
+
+        cvm = cv_metrics_store[nm]
+        tem = te_metrics_store[nm]
+        cv_auc_m = float(np.mean([m["auroc"] for m in cvm]))
+        cv_ap_m = float(np.mean([m["auprc"] for m in cvm]))
+        cv_s10_m = float(np.mean([m["sens10"] for m in cvm]))
+        te_auc_m = float(np.mean([m["auroc"] for m in tem]))
+        te_ap_m = float(np.mean([m["auprc"] for m in tem]))
+        te_br_m = float(np.mean([m["brier"] for m in tem]))
+
         results_rows.append(
             {
                 "Model": nm,
-                "5-Fold CV AUROC": f"{np.mean([m['auroc'] for m in cv_metrics_list]):.3f} $\\pm$ {np.std([m['auroc'] for m in cv_metrics_list]):.3f}",
-                "5-Fold CV AUPRC": f"{np.mean([m['auprc'] for m in cv_metrics_list]):.3f} $\\pm$ {np.std([m['auprc'] for m in cv_metrics_list]):.3f}",
-                "CV Sens@10%FPR": f"{np.mean([m['sens10'] for m in cv_metrics_list]):.3f} $\\pm$ {np.std([m['sens10'] for m in cv_metrics_list]):.3f}",
-                "Off. Test AUROC": f"{np.mean([m['auroc'] for m in te_metrics_list]):.3f} $\\pm$ {np.std([m['auroc'] for m in te_metrics_list]):.3f}",
-                "Off. Test AUPRC": f"{np.mean([m['auprc'] for m in te_metrics_list]):.3f} $\\pm$ {np.std([m['auprc'] for m in te_metrics_list]):.3f}",
-                "Off. Test Brier": f"{np.mean([m['brier'] for m in te_metrics_list]):.3f}",
+                "5-Fold CV AUROC": f"{cv_auc_m:.3f} [{cv_ci['auroc_ci95'][0]:.3f}, {cv_ci['auroc_ci95'][1]:.3f}]",
+                "5-Fold CV AUPRC": f"{cv_ap_m:.3f} [{cv_ci['auprc_ci95'][0]:.3f}, {cv_ci['auprc_ci95'][1]:.3f}]",
+                "CV Sens@10%FPR": f"{cv_s10_m:.3f}",
+                "Off. Test AUROC": f"{te_auc_m:.3f} [{te_ci['auroc_ci95'][0]:.3f}, {te_ci['auroc_ci95'][1]:.3f}]",
+                "Off. Test AUPRC": f"{te_ap_m:.3f} [{te_ci['auprc_ci95'][0]:.3f}, {te_ci['auprc_ci95'][1]:.3f}]",
+                "Off. Test Brier": f"{te_br_m:.3f}",
             }
         )
 
@@ -746,24 +942,37 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
     export_latex_table(
         comp_df,
         RESULTS_DIR / "table4_daisee_models.tex",
-        caption="Temporal fusion model comparison on DAiSEE subject-disjoint 5-fold CV and official test split (Mean $\\pm$ SD across 3 seeds).",
+        caption="Temporal fusion model comparison on DAiSEE subject-disjoint 5-fold CV (101 subjects) and official test split (19 subjects), showing mean performance with 1,000-resample subject-cluster bootstrap 95\\% CIs.",
         label="tab:daisee_models",
     )
 
-    # 2. Progressive 5-Step Ablation (S0..S4) matching exact 3-seed model comparison
-    nocal_cv_list, nocal_te_list = [], []
+    # 2. Progressive Ablation (S0..S4e) including Uncalibrated 16-Cue LogReg and Deployed Guarded LogReg
+    uncal_lr_cv_list, uncal_lr_te_list = [], []
+    uncal_lgb_cv_list, uncal_lgb_te_list = [], []
     pos_w_tr = float((len(y[tr_mask]) - y[tr_mask].sum()) / max(1, y[tr_mask].sum()))
     for seed in seeds:
-        oof_nc = np.zeros(len(y), dtype=np.float64)
+        oof_lr_nc = np.zeros(len(y), dtype=np.float64)
+        oof_lgb_nc = np.zeros(len(y), dtype=np.float64)
         for tr_i, va_i in gkf.split(X_uncal, y, groups):
             pos_w = float((len(y[tr_i]) - y[tr_i].sum()) / max(1, y[tr_i].sum()))
-            clf = _make_tabular_models(pos_w, seed)["LightGBM"]
-            clf.fit(X_uncal[tr_i], y[tr_i])
-            oof_nc[va_i] = clf.predict_proba(X_uncal[va_i])[:, 1]
-        nocal_cv_list.append(_metrics(y, oof_nc))
-        clf_nc_te = _make_tabular_models(pos_w_tr, seed)["LightGBM"]
-        clf_nc_te.fit(X_uncal[tr_mask], y[tr_mask])
-        nocal_te_list.append(_metrics(y[te_mask], clf_nc_te.predict_proba(X_uncal[te_mask])[:, 1]))
+            clf_lr = _make_tabular_models(pos_w, seed)["LogisticRegression"]
+            clf_lr.fit(X_uncal[tr_i], y[tr_i])
+            oof_lr_nc[va_i] = clf_lr.predict_proba(X_uncal[va_i])[:, 1]
+
+            clf_lg = _make_tabular_models(pos_w, seed)["LightGBM"]
+            clf_lg.fit(X_uncal[tr_i], y[tr_i])
+            oof_lgb_nc[va_i] = clf_lg.predict_proba(X_uncal[va_i])[:, 1]
+
+        uncal_lr_cv_list.append(_metrics(y, oof_lr_nc))
+        uncal_lgb_cv_list.append(_metrics(y, oof_lgb_nc))
+
+        clf_lr_te = _make_tabular_models(pos_w_tr, seed)["LogisticRegression"]
+        clf_lr_te.fit(X_uncal[tr_mask], y[tr_mask])
+        uncal_lr_te_list.append(_metrics(y[te_mask], clf_lr_te.predict_proba(X_uncal[te_mask])[:, 1]))
+
+        clf_lg_te = _make_tabular_models(pos_w_tr, seed)["LightGBM"]
+        clf_lg_te.fit(X_uncal[tr_mask], y[tr_mask])
+        uncal_lgb_te_list.append(_metrics(y[te_mask], clf_lg_te.predict_proba(X_uncal[te_mask])[:, 1]))
 
     def _mean_metrics(m_list: list[dict[str, float]]) -> dict[str, float]:
         keys = m_list[0].keys()
@@ -771,13 +980,15 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
 
     ablation_specs = [
         ("S0: Legacy Heuristic + Pixel solvePnP", _metrics(y, df["s0_legacy_risk"].to_numpy()), _metrics(y[te_mask], df.loc[te_mask, "s0_legacy_risk"].to_numpy())),
-        ("S1: + Canonical 3D SQPNP & Envelope", _metrics(y, df["s1_canonical_risk"].to_numpy()), _metrics(y[te_mask], df.loc[te_mask, "s1_canonical_risk"].to_numpy())),
-        ("S2: + Calibrated Logistic Prior (No Calib.)", _metrics(y, df["s3_prior_uncal_risk"].to_numpy()), _metrics(y[te_mask], df.loc[te_mask, "s3_prior_uncal_risk"].to_numpy())),
-        ("S3: + Subject-Start Session Calibration Prior", _metrics(y, df["s3_prior_cal_risk"].to_numpy()), _metrics(y[te_mask], df.loc[te_mask, "s3_prior_cal_risk"].to_numpy())),
-        ("S4a: + LightGBM Fusion (Without Calibration)", _mean_metrics(nocal_cv_list), _mean_metrics(nocal_te_list)),
+        ("S1: Canonical 3D SQPNP Heuristic", _metrics(y, df["s1_canonical_risk"].to_numpy()), _metrics(y[te_mask], df.loc[te_mask, "s1_canonical_risk"].to_numpy())),
+        ("S2a: Prior Formula (No Calibration)", _metrics(y, df["s3_prior_uncal_risk"].to_numpy()), _metrics(y[te_mask], df.loc[te_mask, "s3_prior_uncal_risk"].to_numpy())),
+        ("S2b: 16-Cue LogReg (No Calibration)", _mean_metrics(uncal_lr_cv_list), _mean_metrics(uncal_lr_te_list)),
+        ("S3: Prior Formula (+ Session Calibration)", _metrics(y, df["s3_prior_cal_risk"].to_numpy()), _metrics(y[te_mask], df.loc[te_mask, "s3_prior_cal_risk"].to_numpy())),
+        ("S4a: + LightGBM Fusion (Without Calibration)", _mean_metrics(uncal_lgb_cv_list), _mean_metrics(uncal_lgb_te_list)),
         ("S4b: + LightGBM Fusion (Calibrated Features)", _mean_metrics(cv_metrics_store["LightGBM"]), _mean_metrics(te_metrics_store["LightGBM"])),
-        ("S4c: + Linear Log-Odds Fusion (Balanced LogReg)", _mean_metrics(cv_metrics_store["LogisticRegression"]), _mean_metrics(te_metrics_store["LogisticRegression"])),
-        ("S4d: + Linear Log-Odds Fusion (Prior-Calibrated)", _mean_metrics(cv_metrics_store["LogisticRegression (Calibrated Prior)"]), _mean_metrics(te_metrics_store["LogisticRegression (Calibrated Prior)"])),
+        ("S4c: + Linear Log-Odds (Balanced LogReg)", _mean_metrics(cv_metrics_store["LogisticRegression"]), _mean_metrics(te_metrics_store["LogisticRegression"])),
+        ("S4d: + Linear Log-Odds (Prior-Calibrated)", _mean_metrics(cv_metrics_store["LogisticRegression (Calibrated Prior)"]), _mean_metrics(te_metrics_store["LogisticRegression (Calibrated Prior)"])),
+        ("S4e: + Guarded Prior-Cal. (Deployed Bundle)", guarded_cv_metrics, guarded_test_metrics),
     ]
 
     ablation_rows = []
@@ -815,11 +1026,14 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
 
     wilc_stat, wilc_p = stats.wilcoxon(subj_s0_aucs, subj_s4_aucs) if len(subj_s0_aucs) >= 6 else (0.0, 1.0)
 
-    # Subject-cluster bootstrap (1,000 resamples) for threshold-free AUROC & AUPRC deltas (S4c/S4d vs S0)
+    # Subject-cluster bootstrap (1,000 resamples) for threshold-free pairwise AUROC & AUPRC differences
     rng_boot = np.random.default_rng(42)
-    unique_subjs = np.unique(groups)
-    subj_to_idx = {sid: np.where(groups == sid)[0] for sid in unique_subjs}
+    unique_subjs = unique_subjs_all
+    subj_to_idx = subj_idx_all
+    p_s4c_oof = oof_store["LogisticRegression"]
     p_s4d_oof = oof_store["LogisticRegression (Calibrated Prior)"]
+    pairwise_targets = ["RandomForest", "HistGradientBoosting", "LightGBM", "XGBoost", "1D-CNN+BiGRU"]
+    pairwise_auroc_diffs: dict[str, list[float]] = {k: [] for k in pairwise_targets}
     d_auc_s4c, d_ap_s4c, d_ap_s4d = [], [], []
     for _ in range(1000):
         sampled = rng_boot.choice(unique_subjs, size=len(unique_subjs), replace=True)
@@ -829,22 +1043,58 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
             continue
         auc_0 = float(roc_auc_score(yb, s0_all[b_idx]))
         ap_0 = float(average_precision_score(yb, s0_all[b_idx]))
-        d_auc_s4c.append(float(roc_auc_score(yb, s4_all[b_idx])) - auc_0)
-        d_ap_s4c.append(float(average_precision_score(yb, s4_all[b_idx])) - ap_0)
+        auc_c = float(roc_auc_score(yb, p_s4c_oof[b_idx]))
+        d_auc_s4c.append(auc_c - auc_0)
+        d_ap_s4c.append(float(average_precision_score(yb, p_s4c_oof[b_idx])) - ap_0)
         d_ap_s4d.append(float(average_precision_score(yb, p_s4d_oof[b_idx])) - ap_0)
+        for tgt in pairwise_targets:
+            pairwise_auroc_diffs[tgt].append(auc_c - float(roc_auc_score(yb, oof_store[tgt][b_idx])))
 
-    # Note: S0 never crosses >=0.5, so McNemar counts mainly contrast S4c positive alerts against S0 all-negative accuracy.
-    def _mcnemar_counts(yt, pa, pb):
-        ca = (pa >= 0.5).astype(int) == yt
-        cb = (pb >= 0.5).astype(int) == yt
-        b = int(np.sum(ca & ~cb))
-        c = int(np.sum(~ca & cb))
-        if b + c == 0:
-            return b, c, 1.0
-        return b, c, float(stats.chi2.sf(((abs(b - c) - 1.0) ** 2) / (b + c), df=1))
+    pairwise_summary = {
+        tgt: {
+            "mean_diff": float(np.mean(vals)),
+            "ci95": [float(np.quantile(vals, 0.025)), float(np.quantile(vals, 0.975))],
+        }
+        for tgt, vals in pairwise_auroc_diffs.items()
+    }
 
-    mc_oof_b, mc_oof_c, mcnemar_oof_p = _mcnemar_counts(y, s0_all, s4_all)
-    mc_te_b, mc_te_c, mcnemar_test_p = _mcnemar_counts(y[te_mask], df.loc[te_mask, "s0_legacy_risk"].to_numpy(), test_store["LogisticRegression"])
+    # Calibration-clip exclusion sensitivity (remove each subject's earliest initialization clip)
+    df_sorted = df.sort_values(["subject_id", "clip_stem"]).copy()
+    is_cal_clip = df_sorted.groupby("subject_id").cumcount() == 0
+    keep_noncal = (~is_cal_clip).reindex(df.index).to_numpy()
+    df_nc = df.loc[keep_noncal].reset_index(drop=True)
+    X_nc = df_nc[feat_cols].to_numpy(dtype=np.float64)
+    y_nc = df_nc["low_engagement"].to_numpy(dtype=int)
+    g_nc = df_nc["subject_id"].to_numpy()
+    tr_nc = df_nc["split"].isin(["Train", "Validation"]).to_numpy()
+    te_nc = (df_nc["split"] == "Test").to_numpy()
+
+    oof_nc_cal = np.zeros(len(y_nc), dtype=np.float64)
+    for tr_i, va_i in gkf.split(X_nc, y_nc, g_nc):
+        pw = float((len(y_nc[tr_i]) - y_nc[tr_i].sum()) / max(1, y_nc[tr_i].sum()))
+        c_tmp = _make_tabular_models(pw, 42)["LogisticRegression"]
+        c_tmp.fit(X_nc[tr_i], y_nc[tr_i])
+        oof_nc_cal[va_i] = c_tmp.predict_proba(X_nc[va_i])[:, 1]
+    c_nc_te = _make_tabular_models(1.0, 42)["LogisticRegression (Calibrated Prior)"]
+    c_nc_te.fit(X_nc[tr_nc], y_nc[tr_nc])
+    nc_te_prob = c_nc_te.predict_proba(X_nc[te_nc])[:, 1]
+
+    # Direct false eye-closure rate across engaged subjects (Engagement >= 2): Fixed 0.20 vs MAD calibration
+    eng_df = df[df["Engagement"] >= 2]
+    subj_perclos = eng_df.groupby("subject_id")[["uncal_perclos", "perclos"]].mean()
+    _, perclos_wilc_p = stats.wilcoxon(subj_perclos["uncal_perclos"], subj_perclos["perclos"])
+
+    # Alert burden on non-cheating DAiSEE Test split (1,638 clips * 10 s = 4.55 hr)
+    test_hours = float(te_mask.sum() * 10.0 / 3600.0)
+    pure_te_probs = test_store["LogisticRegression (Calibrated Prior)"]
+    pure_alerts_n = int(np.sum(pure_te_probs >= 0.50))
+    guarded_alerts_n = int(np.sum(guarded_test_probs >= 0.50))
+    guarded_top_drivers: dict[str, int] = {}
+    for rec in te_records:
+        out_r = prod_scorer.score(rec, include_drivers=True)
+        if out_r.suspicious_score >= 50 and out_r.top_risk_drivers:
+            drv = out_r.top_risk_drivers[0][0]
+            guarded_top_drivers[drv] = guarded_top_drivers.get(drv, 0) + 1
 
     # Uncalibrated vs calibrated LogReg & secondary Boredom sensitivity checks
     uncal_oof = np.zeros(len(y), dtype=np.float64)
@@ -863,23 +1113,14 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
         c_s.fit(X_cal[tr_i], y_sec[tr_i])
         sec_oof[va_i] = c_s.predict_proba(X_cal[va_i])[:, 1]
 
-    # 3. Train and persist final LightGBM and winning Calibrated LogReg models on Train+Val
-    pos_w_final = float((len(y[tr_mask]) - y[tr_mask].sum()) / max(1, y[tr_mask].sum()))
+    # 3. Train and persist final LightGBM and winning Calibrated LogReg models on Train+Val (plus package copy)
     final_lgbm = _make_tabular_models(pos_w_final, 42)["LightGBM (Calibrated Prior)"]
     final_lgbm.fit(X_cal[tr_mask], y[tr_mask])
     lgbm_path = RESULTS_DIR / "proctor_fusion_lgbm.joblib"
     joblib.dump({"model": final_lgbm, "feature_names": FEATURE_NAMES}, lgbm_path)
+    pkg_bundle_path = ROOT_DIR / "computer_vision" / "behavior_analysis" / "temporal_fusion_model.joblib"
+    joblib.dump({"model": final_logreg, "feature_names": FEATURE_NAMES, "background": logreg_bg}, pkg_bundle_path)
 
-    final_logreg = _make_tabular_models(pos_w_final, 42)["LogisticRegression (Calibrated Prior)"]
-    final_logreg.fit(X_cal[tr_mask], y[tr_mask])
-    logreg_bg = final_logreg.named_steps["scaler"].transform(X_cal[tr_mask][:300])
-    logreg_path = RESULTS_DIR / "proctor_fusion_logreg.joblib"
-    joblib.dump({"model": final_logreg, "feature_names": FEATURE_NAMES, "background": logreg_bg}, logreg_path)
-
-    prod_scorer = TemporalBehaviorScorer(model_path=logreg_path)
-    te_records = df.loc[te_mask, feat_cols].to_dict(orient="records")
-    te_guarded = [prod_scorer.score(rec, include_drivers=False).risk_probability for rec in te_records]
-    guarded_test_metrics = _metrics(y[te_mask], np.asarray(te_guarded, dtype=np.float64))
     explainer_lin = shap.LinearExplainer(final_logreg.named_steps["clf"], logreg_bg)
     x_te_scaled = final_logreg.named_steps["scaler"].transform(X_cal[te_mask])
     lin_shap = np.asarray(explainer_lin.shap_values(x_te_scaled))
@@ -907,7 +1148,7 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
     configure_publication_plots()
     fig, axes = plt.subplots(1, 2, figsize=(7.0, 3.2))
 
-    short_labels = ["S0\nLeg.", "S1\n3D", "S2\nPrior", "S3\nCal.", "S4a\nLGB-", "S4b\nLGB+", "S4c\nLR+", "S4d\nLRc"]
+    short_labels = ["S0\nLeg.", "S1\n3D", "S2a\nPr-", "S2b\nLR-", "S3\nCal.", "S4a\nLGB-", "S4b\nLGB+", "S4c\nLR+", "S4d\nLRc", "S4e\nGrd"]
     cv_aucs = [float(r["CV AUROC"]) for r in ablation_rows]
     cv_aps = [float(r["CV AUPRC"]) for r in ablation_rows]
     x = np.arange(len(short_labels))
@@ -943,6 +1184,28 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
                 "pearson_30_vs_10": r_10,
             }
 
+    # Expanded real-video FPS + jittered/burst-drop invariance across 10 cues
+    exp_fps_summary: dict[str, dict[str, dict[str, float]]] = {}
+    if not exp_fps_df.empty:
+        cue_keys = [
+            "perclos", "off_axis_ratio", "face_presence_ratio", "mar_var_short",
+            "max_away_sec", "ear_std", "blink_rate_per_min", "gaze_dev_mean",
+            "yaw_abs_mean", "pitch_abs_mean",
+        ]
+        for ck in cue_keys:
+            base_vals = exp_fps_df[f"{ck}__30hz"].to_numpy()
+            c_map: dict[str, dict[str, float]] = {}
+            for reg in ("15hz", "10hz", "jitter15", "burst10"):
+                cmp_vals = exp_fps_df[f"{ck}__{reg}"].to_numpy()
+                mae_v = float(np.mean(np.abs(base_vals - cmp_vals)))
+                r_v = (
+                    float(np.corrcoef(base_vals, cmp_vals)[0, 1])
+                    if (np.std(base_vals) > 1e-8 and np.std(cmp_vals) > 1e-8)
+                    else 1.0
+                )
+                c_map[reg] = {"mae": mae_v, "r": r_v}
+            exp_fps_summary[ck] = c_map
+
     meta = {
         "total_clips": int(len(df)),
         "total_subjects": int(df["subject_id"].nunique()),
@@ -958,20 +1221,39 @@ def evaluate_and_train(df: pd.DataFrame, X_seq: np.ndarray, fps_df: pd.DataFrame
         "bootstrap_s4c_vs_s0_auprc_diff_ci95": [float(np.quantile(d_ap_s4c, 0.025)), float(np.quantile(d_ap_s4c, 0.975))],
         "bootstrap_s4d_vs_s0_auprc_diff_mean": float(np.mean(d_ap_s4d)),
         "bootstrap_s4d_vs_s0_auprc_diff_ci95": [float(np.quantile(d_ap_s4d, 0.025)), float(np.quantile(d_ap_s4d, 0.975))],
-        "mcnemar_oof_s0_right_s4c_wrong": mc_oof_b,
-        "mcnemar_oof_s0_wrong_s4c_right": mc_oof_c,
-        "mcnemar_s0_vs_s4b_oof_p": float(mcnemar_oof_p),
-        "mcnemar_test_s0_right_s4c_wrong": mc_te_b,
-        "mcnemar_test_s0_wrong_s4c_right": mc_te_c,
-        "mcnemar_s0_vs_s4b_test_p": float(mcnemar_test_p),
+        "pairwise_s4c_auroc_diff_ci95": pairwise_summary,
+        "model_bootstrap_ci95": model_boot_cis,
+        "calibration_clip_excluded_n": int(len(y_nc)),
+        "calibration_clip_excluded_cv_auroc": float(roc_auc_score(y_nc, oof_nc_cal)),
+        "calibration_clip_excluded_test_auroc": float(roc_auc_score(y_nc[te_nc], nc_te_prob)),
+        "calibration_clip_excluded_test_auprc": float(average_precision_score(y_nc[te_nc], nc_te_prob)),
+        "engaged_subjects_uncal_perclos_mean": float(subj_perclos["uncal_perclos"].mean()),
+        "engaged_subjects_cal_perclos_mean": float(subj_perclos["perclos"].mean()),
+        "engaged_subjects_perclos_wilcoxon_p": float(perclos_wilc_p),
+        "engaged_subjects_uncal_perclos_gt15_count": int((subj_perclos["uncal_perclos"] > 0.15).sum()),
+        "engaged_subjects_cal_perclos_gt15_count": int((subj_perclos["perclos"] > 0.15).sum()),
+        "test_hours": test_hours,
+        "test_pure_logreg_alerts_ge50_count": pure_alerts_n,
+        "test_pure_logreg_alerts_ge50_rate": float(pure_alerts_n / te_mask.sum()),
+        "test_pure_logreg_alerts_per_hr": float(pure_alerts_n / test_hours),
+        "test_guarded_alerts_ge50_count": guarded_alerts_n,
+        "test_guarded_alerts_ge50_rate": float(guarded_alerts_n / te_mask.sum()),
+        "test_guarded_alerts_per_hr": float(guarded_alerts_n / test_hours),
+        "test_guarded_alert_top_drivers": guarded_top_drivers,
         "uncal_logreg_cv_auc": float(roc_auc_score(y, uncal_oof)),
         "uncal_logreg_test_auc": uncal_test_auc,
         "secondary_disengaged_or_bored_cv_auc": float(roc_auc_score(y_sec, sec_oof)),
         "saved_model_mode": prod_scorer.mode,
+        "guarded_cv_auroc": float(guarded_cv_metrics["auroc"]),
+        "guarded_cv_auprc": float(guarded_cv_metrics["auprc"]),
+        "guarded_cv_brier": float(guarded_cv_metrics["brier"]),
         "guarded_test_auroc": float(guarded_test_metrics["auroc"]),
         "guarded_test_auprc": float(guarded_test_metrics["auprc"]),
         "guarded_test_brier": float(guarded_test_metrics["brier"]),
         "fps_invariance": fps_summary,
+        "fps_expanded_n_clips": int(len(exp_fps_df)),
+        "fps_expanded_n_subjects": int(exp_fps_df["subject_id"].nunique()) if not exp_fps_df.empty else 0,
+        "fps_expanded_summary": exp_fps_summary,
     }
     save_json(meta, RESULTS_DIR / "exp4_daisee_summary.json")
     print("\n=== EXP-04 DAiSEE MODEL COMPARISON ===")
@@ -990,7 +1272,8 @@ def main() -> None:
 
     seed_everything(42)
     df, X_seq, fps_df = extract_daisee_dataset(workers=args.workers, target_fps=args.fps, keep_raw=args.keep_raw)
-    evaluate_and_train(df, X_seq, fps_df)
+    exp_fps_df = extract_expanded_fps_invariance(df, workers=args.workers)
+    evaluate_and_train(df, X_seq, fps_df, exp_fps_df)
 
 
 if __name__ == "__main__":

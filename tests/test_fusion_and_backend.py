@@ -295,8 +295,11 @@ def test_client_telemetry_payload_contains_no_pii():
         subject_id = app_main.anonymize_subject_id("uid-student-1")
         payload = app_main.build_telemetry_payload(subject_id, res, fps=30.0)
         assert payload["student_id"].startswith("stu_")
+        assert len(payload["student_id"]) == 16
         assert "student_name" not in payload
         assert "@" not in payload["student_id"]
+        import hashlib
+        assert payload["student_id"] != f"stu_{hashlib.sha256(b'uid-student-1').hexdigest()[:12]}"
     finally:
         pipeline.close()
 
