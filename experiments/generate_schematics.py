@@ -133,7 +133,7 @@ def _sync_fig3(m: dict) -> Path:
     shap_block = "\n".join(shap_lines)
 
     html = re.sub(
-        r'<div class="node" style="left:740px; top:59px;">[\s\S]*?</div>(?=\s*\n\s*<!-- Bottom Card: Runtime BehaviorAssessment)',
+        r'<div class="node" style="left:740px; top:59px;">[\s\S]*?</div>(?=\s*\n\s*<!-- Bottom Card: Runtime Behavior ?Assessment)',
         shap_block,
         html,
     )
@@ -233,7 +233,7 @@ def _sync_fig4(m: dict) -> Path:
         f'    <rect x="100" y="113" width="{yolo_w}" height="21" rx="2.5" fill="#c27d38"/>',
         f'    <text x="{yolo_lbl_x}" y="126.5" text-anchor="middle" font-size="8.0" font-weight="700" fill="#ffffff">YOLOv8n ({yolo_ms:.1f} ms)</text>',
         f'    <rect x="{lock_x}" y="113" width="96" height="21" rx="3" fill="#ffffff" stroke="#374151" stroke-width="1.2" stroke-dasharray="3 2"/>',
-        f'    <text x="{round(lock_x + 48.0, 1)}" y="126.5" text-anchor="middle" font-size="7.7" font-weight="700" fill="#111827">Lock (+60ms sleep)</text>',
+        f'    <text x="{round(lock_x + 48.0, 1)}" y="126.5" text-anchor="middle" font-size="7.2" font-weight="700" fill="#111827">+60 ms sleep (trunc.)</text>',
         f'    <path d="M {round(lock_x + 48.0, 1)} 113 V 104 H {round(g_x + geom_w/2, 1)} V 98" fill="none" stroke="#374151" stroke-width="1.4" stroke-dasharray="2.5 2"/>',
         '    <text x="488" y="126.5" text-anchor="middle" font-size="8.8" font-weight="700" fill="#111827">Zero Stall</text>',
         '  </svg>',
